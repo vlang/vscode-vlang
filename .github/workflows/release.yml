@@ -73,6 +73,16 @@ jobs:
             exit 1
           fi
           if [ "$tag" = "$pkg" ]; then
+            # A prerelease with the same numeric base (e.g. 0.2.1-rc.1)
+            # cannot be promoted to a stable 0.2.1: VS Code requires the
+            # stable and prerelease versions to differ. Refuse when such a
+            # prerelease already exists so the release fails loudly instead
+            # of being rejected later by the Marketplace.
+            existing="$(gh release list --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | startswith("'"$pkg"'-")))] | length' 2>/dev/null || echo 0)"
+            if [ "$existing" != "0" ]; then
+              echo "A prerelease with base version $pkg already exists; use a distinct version for the stable release."
+              exit 1
+            fi
             echo "PRE_RELEASE=" >> "$GITHUB_ENV"
           elif [ "${tag%%-*}" = "$pkg" ] && [ "$tag" != "${tag%%-*}" ]; then
             # Hyphen-suffixed tag on the same numeric base: a pre-release that
@@ -85,6 +95,8 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg (expected $pkg, or $pkg-<suffix> for pre-releases)"
             exit 1
           fi
+        env:
+          GH_TOKEN: ${{ github.token }}
         if: startsWith(github.ref, 'refs/tags/')
       # A release is published only from a tree that passed, so the gates run
       # again here rather than being assumed from the earlier CI run.
@@ -116,7 +128,16 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
           sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
-          conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json conclusion --jq '.[0].conclusion // empty')"
+          # Wait for the CI run on this SHA to finish instead of reading a
+          # possibly-empty conclusion from a run that is still in progress.
+          conclusion=""
+          for _ in $(seq 1 60); do
+            conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json status,conclusion --jq 'if (.[0].status // "") == "completed" then (.[0].conclusion // "") else "pending" end')"
+            if [ "$conclusion" != "pending" ]; then
+              break
+            fi
+            sleep 10
+          done
           if [ "$conclusion" != 'success' ]; then
             echo "No successful CI run for tag $GITHUB_REF_NAME ($sha); refusing to publish (got: '${conclusion:-none}')."
             exit 1
