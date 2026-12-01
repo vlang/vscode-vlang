@@ -479,7 +479,8 @@ export function quoteCliArgument(value: string): string {
  * default. Matching it here lets the provider run its own picker instead of
  * handing GDB DAP a string it cannot parse as a PID. */
 export function isCommandReference(value: string): boolean {
-	return /^\$\{command:[^}]+\}$/.test(value.trim())
+	const trimmed = value.trim()
+	return trimmed === "${command:v.pickProcess}" || trimmed === "${command:pickProcess}"
 }
 
 /** Whether a `${command:...}` picker reference should be ignored for attach.
@@ -515,6 +516,19 @@ export function shouldSkipProcessPicker(input: {
  * used), so sending both would attach locally and silently ignore the
  * remote or dump the user asked for.
  */
+export function lldbRemoteAttachFields(target: string): Record<string, unknown> {
+	const trimmed = target.trim()
+	const lastColon = trimmed.lastIndexOf(":")
+	if (lastColon > 0 && lastColon < trimmed.length - 1) {
+		const host = trimmed.slice(0, lastColon)
+		const port = Number(trimmed.slice(lastColon + 1))
+		if (Number.isInteger(port) && port > 0) {
+			return { "gdb-remote-host": host, "gdb-remote-port": port }
+		}
+	}
+	return { attachCommands: [`gdb-remote ${trimmed}`] }
+}
+
 export function dapAttachFields(input: {
 	processId?: string
 	coreFile?: string

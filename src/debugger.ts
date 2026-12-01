@@ -14,6 +14,7 @@ import {
 	isCommandReference,
 	shouldSkipProcessPicker,
 	lldbDapFields,
+	lldbRemoteAttachFields,
 	buildDapEnv,
 	mainFunctionLines,
 	missingCppdbgMessage,
@@ -112,7 +113,7 @@ async function selectAdapter(
 	miMode: VDebuggerMode,
 	debuggerPath: string,
 	workspaceFolder?: string,
-	options?: { pipeTransport?: boolean },
+	options?: { pipeTransport?: boolean; remote?: boolean },
 ): Promise<AdapterSelection | undefined> {
 	const configured = vscode.workspace.getConfiguration("v").get<string>("debug.adapter", "auto")
 	const hasCppdbg = !!vscode.extensions.getExtension(cppdbgExtensionId)
@@ -191,6 +192,21 @@ async function selectAdapter(
 		)
 		return undefined
 	}
+	if (options?.remote) {
+		if (configured === "gdb-dap") {
+			void vscode.window.showErrorMessage(
+				'Cannot debug: v.debug.adapter is "gdb-dap" but the launch uses miDebuggerServerAddress; use "cppdbg" or "auto".',
+			)
+			return undefined
+		}
+		if (configured === "auto") {
+			if (!hasCppdbg) {
+				void vscode.window.showErrorMessage(missingCppdbgMessage())
+				return undefined
+			}
+			return { adapter: "cppdbg", coreFileDap: false }
+		}
+	}
 	const probe = await probeGdbCapability(debuggerPath)
 	if (probe.adapter === "gdb-dap") {
 		return { adapter: "gdb-dap", coreFileDap: probe.coreFileDap }
@@ -226,7 +242,10 @@ async function probeGdbCapability(gdbPath: string): Promise<GdbPreflightResult> 
 	]
 	const results = await Promise.all(runs)
 	const combined = results.map((result) => result.output).join("\n")
-	const exitCode = results.some((result) => result.exitCode !== 0) ? 1 : 0
+	// Preserve the DAP probe's own exit status: the Python probe prints
+	// "ok" and exits 0 even when the DAP probe fails, so folding every
+	// exit code into one bit would let a broken gdb look capable.
+	const exitCode = results[2]?.exitCode ?? 1
 	return preflightGdb({ output: combined, exitCode })
 }
 
@@ -339,6 +358,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 		}
 		const selection = await selectAdapter(miMode, debuggerPath, workspaceFolder?.uri.fsPath, {
 			pipeTransport: pipeMode,
+			remote: !!vConfiguration.miDebuggerServerAddress?.trim(),
 		})
 		if (!selection) {
 			return undefined
@@ -446,7 +466,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				// with no pid, it would fall back to attaching by program name.
 				...(fields.target
 					? miMode === "lldb"
-						? { attachCommands: [`gdb-remote ${fields.target}`] }
+						? lldbRemoteAttachFields(fields.target)
 						: { target: fields.target }
 					: {}),
 				cwd,
@@ -724,12 +744,12 @@ class VDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFac
 			// `pt.debuggerPath` is the debugger on the remote end: it goes
 			// verbatim after the pipe arguments and is never resolved against
 			// the local PATH, where it may not exist at all.
+			const pipeOptions = {
+				...(pt.pipeCwd ? { cwd: pt.pipeCwd } : {}),
+				...(pt.pipeEnv ? { env: pt.pipeEnv } : {}),
+			}
 			if (miMode === "lldb") {
-				return new vscode.DebugAdapterExecutable(
-					pipePath,
-					pipeTransportArgs(pt),
-					pt.pipeCwd ? { cwd: pt.pipeCwd } : undefined,
-				)
+				return new vscode.DebugAdapterExecutable(pipePath, pipeTransportArgs(pt), pipeOptions)
 			}
 			// Remote gdb still needs the source mapping and setup commands;
 			// only the local printers script is skipped, since its path does
@@ -737,7 +757,7 @@ class VDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFac
 			return new vscode.DebugAdapterExecutable(
 				pipePath,
 				pipeTransportArgs(pt, ["-i=dap", ...gdbSessionSetupArgs(config)]),
-				pt.pipeCwd ? { cwd: pt.pipeCwd } : undefined,
+				pipeOptions,
 			)
 		}
 		const debuggerCommand = resolveDebuggerCommand(
