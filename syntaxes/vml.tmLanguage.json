@@ -42,7 +42,7 @@
 					},
 					"end": "\\}",
 					"endCaptures": { "0": { "name": "punctuation.definition.block.end.vml" } },
-					"patterns": [{ "include": "#style-rule" }, { "include": "#comments" }]
+					"patterns": [{ "include": "#comments" }, { "include": "#style-rule" }]
 				},
 				{
 					"name": "meta.block.vml",
@@ -91,7 +91,7 @@
 					},
 					"end": "\\}",
 					"endCaptures": { "0": { "name": "punctuation.definition.block.end.vml" } },
-					"patterns": [{ "include": "#style-rule" }, { "include": "#comments" }]
+					"patterns": [{ "include": "#comments" }, { "include": "#style-rule" }]
 				},
 				{
 					"name": "meta.selector.vml",
@@ -103,8 +103,8 @@
 					"end": "\\}",
 					"endCaptures": { "0": { "name": "punctuation.definition.block.end.vml" } },
 					"patterns": [
-						{ "include": "#style-rule" },
 						{ "include": "#comments" },
+						{ "include": "#style-rule" },
 						{ "include": "#declaration" }
 					]
 				}

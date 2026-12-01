@@ -590,7 +590,7 @@ export function registerVmlHover(context: vscode.ExtensionContext): void {
 							ancestorsOf(nodes, block),
 							collectVariables(nodes, block),
 						),
-						new vscode.Range(position.line, 0, position.line, 0),
+						new vscode.Range(block.startLine, block.startCol, block.endLine, block.endCol),
 					)
 				},
 			},

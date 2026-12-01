@@ -145,18 +145,37 @@ function stripComments(text: string): string {
 }
 
 /** Zero-based line and UTF-16 column of an index into the document. */
+let cachedLineStartsText: string | null = null
+let cachedLineStarts: number[] = [0]
+
+function ensureLineStarts(text: string): number[] {
+	if (cachedLineStartsText !== text) {
+		cachedLineStartsText = text
+		const starts = [0]
+		for (let i = 0; i < text.length; i++) {
+			if (text[i] === "\n") {
+				starts.push(i + 1)
+			}
+		}
+		cachedLineStarts = starts
+	}
+	return cachedLineStarts
+}
+
 function positionOf(text: string, index: number): { line: number; col: number } {
-	let line = 0
-	let col = 0
-	for (let i = 0; i < index && i < text.length; i++) {
-		if (text[i] === "\n") {
-			line++
-			col = 0
+	const starts = ensureLineStarts(text)
+	const clamped = Math.max(0, Math.min(index, text.length))
+	let lo = 0
+	let hi = starts.length - 1
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1
+		if ((starts[mid] as number) <= clamped) {
+			lo = mid
 		} else {
-			col++
+			hi = mid - 1
 		}
 	}
-	return { line, col }
+	return { line: lo, col: clamped - (starts[lo] as number) }
 }
 
 function lineOf(text: string, index: number): number {
