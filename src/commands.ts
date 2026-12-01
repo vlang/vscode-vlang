@@ -268,7 +268,7 @@ export async function previewVml(): Promise<void> {
 			"vmlPreview",
 			"VML Preview",
 			vscode.ViewColumn.Beside,
-			{ enableScripts: true },
+			{ enableScripts: false },
 		)
 		vmlPreviewPanel.onDidDispose(() => {
 			vmlPreviewPanel = undefined

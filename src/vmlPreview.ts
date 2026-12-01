@@ -10,12 +10,14 @@
 export interface VmlNode {
 	kind: string
 	props: Record<string, string>
+	properties?: Record<string, string>
 	children: VmlNode[]
 }
 
 export interface VmlStyleRule {
 	kind: string
 	className: string
+	pseudo?: string
 	declarations: Record<string, string>
 }
 
@@ -35,15 +37,65 @@ const blockKinds = new Set([
 ])
 
 function stripComments(text: string): string {
-	return text.replace(/\/\/.*$/gm, "")
+	let result = ""
+	let quote = ""
+	let escaped = false
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index] ?? ""
+		if (quote) {
+			result += char
+			if (escaped) {
+				escaped = false
+			} else if (char === "\\") {
+				escaped = true
+			} else if (char === quote) {
+				quote = ""
+			}
+			continue
+		}
+		if (char === '"' || char === "'") {
+			quote = char
+			result += char
+			continue
+		}
+		if (char === "/" && text[index + 1] === "/") {
+			// Skip to end of line.
+			while (index < text.length && text[index] !== "\n") {
+				index++
+			}
+			if (index < text.length) {
+				result += "\n"
+			}
+			continue
+		}
+		result += char
+	}
+	return result
 }
 
 function findMatchingBrace(text: string, openIndex: number): number {
 	let depth = 0
+	let quote = ""
+	let escaped = false
 	for (let index = openIndex; index < text.length; index++) {
-		if (text[index] === "{") {
+		const char = text[index] ?? ""
+		if (quote) {
+			if (escaped) {
+				escaped = false
+			} else if (char === "\\") {
+				escaped = true
+			} else if (char === quote) {
+				quote = ""
+			}
+			continue
+		}
+		if (char === '"' || char === "'") {
+			quote = char
+			continue
+		}
+		if (char === "{") {
 			depth++
-		} else if (text[index] === "}") {
+		} else if (char === "}") {
 			depth--
 			if (depth === 0) {
 				return index
@@ -65,8 +117,9 @@ function parsePropLine(line: string): [string, string] | undefined {
 function parseBody(
 	body: string,
 	styleMode = false,
-): { props: Record<string, string>; rules: VmlStyleRule[]; children: VmlNode[] } {
+): { props: Record<string, string>; properties: Record<string, string>; rules: VmlStyleRule[]; children: VmlNode[] } {
 	const props: Record<string, string> = {}
+	const properties: Record<string, string> = {}
 	const rules: VmlStyleRule[] = []
 	const children: VmlNode[] = []
 	let index = 0
@@ -95,7 +148,7 @@ function parseBody(
 				}
 			} else {
 				// A `Kind.class { ... }` style rule (or anything inside `Style`).
-				const [kind, className] = parseSelector(header)
+				const [kind, className, pseudo] = parseSelector(header)
 				const declarations: Record<string, string> = {}
 				for (const line of inner.split(/;/)) {
 					const parsed = parsePropLine(line.trim())
@@ -103,7 +156,7 @@ function parseBody(
 						declarations[parsed[0]] = parsed[1]
 					}
 				}
-				rules.push({ kind, className, declarations })
+				rules.push({ kind, className, pseudo, declarations })
 			}
 			index = braceClose + 1
 			continue
@@ -116,7 +169,15 @@ function parseBody(
 		const line = body.slice(index, lineEnd).trim()
 		if (line) {
 			for (const part of line.split(";")) {
-				const parsed = parsePropLine(part.trim())
+				const trimmed = part.trim()
+				const propertyMatch = trimmed.match(
+					/^property\s+\S+\s+([a-zA-Z_][a-zA-Z0-9_.-]*)\s*:\s*(.+)$/,
+				)
+				if (propertyMatch) {
+					properties[propertyMatch[1] ?? ""] = (propertyMatch[2] ?? "").trim()
+					continue
+				}
+				const parsed = parsePropLine(trimmed)
 				if (parsed && !parsed[0].startsWith("property ")) {
 					props[parsed[0]] = parsed[1]
 				}
@@ -124,7 +185,7 @@ function parseBody(
 		}
 		index = newline === -1 ? body.length : newline + 1
 	}
-	return { props, rules, children }
+	return { props, properties, rules, children }
 }
 
 function parseBlock(header: string, body: string): VmlNode | undefined {
@@ -142,9 +203,14 @@ function parseBlock(header: string, body: string): VmlNode | undefined {
 	}
 	// Flatten `Style` blocks: their rules move up, their node stays for structure.
 	if (kind === "Style") {
-		return { kind, props: { __rules: JSON.stringify(parsed.rules) }, children: parsed.children }
+		return {
+			kind,
+			props: { __rules: JSON.stringify(parsed.rules) },
+			properties: parsed.properties,
+			children: parsed.children,
+		}
 	}
-	const node: VmlNode = { kind, props, children: parsed.children }
+	const node: VmlNode = { kind, props, properties: parsed.properties, children: parsed.children }
 	const styleChildren = parsed.children.filter((child) => child.kind === "Style")
 	if (styleChildren.length > 0) {
 		node.props.__rules = JSON.stringify(
@@ -159,10 +225,12 @@ function parseBlock(header: string, body: string): VmlNode | undefined {
 	return node
 }
 
-function parseSelector(header: string): [string, string] {
-	const base = header.split(":")[0] ?? ""
+function parseSelector(header: string): [string, string, string] {
+	const colonIndex = header.indexOf(":")
+	const base = colonIndex === -1 ? header : header.slice(0, colonIndex)
+	const pseudo = colonIndex === -1 ? "" : header.slice(colonIndex + 1).trim()
 	const parts = base.split(".")
-	return [parts[0]?.trim() ?? "", parts.slice(1).join(".").trim()]
+	return [parts[0]?.trim() ?? "", parts.slice(1).join(".").trim(), pseudo]
 }
 
 /** Parse a whole `.vml` document into top-level blocks. */
@@ -232,6 +300,14 @@ function unquote(value: string): string {
 
 function escapeHtml(text: string): string {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+function sanitizeCssToken(value: string, pattern: RegExp): string | undefined {
+	const raw = value.trim()
+	if (!pattern.test(raw)) {
+		return undefined
+	}
+	return raw
 }
 
 function toCssColor(value: string | undefined, fallback: string): string {
@@ -333,6 +409,9 @@ function resolveStyle(
 ): ResolvedStyle {
 	const className = unquote(node.props["class"] ?? "")
 	const matched = rules.filter((rule) => {
+		if (rule.pseudo) {
+			return false
+		}
 		if (rule.kind && rule.kind !== node.kind) {
 			return false
 		}
@@ -377,9 +456,15 @@ function resolveStyle(
 		border:
 			borderWidth && borderColor ? `${borderWidth} solid ${borderColor}` : defaults.border,
 		fontSize: toCssLength(merged["font-size"]) ?? defaults.fontSize,
-		fontWeight: merged["font-weight"] ? unquote(merged["font-weight"]) : defaults.fontWeight,
-		opacity: merged["opacity"] ? unquote(merged["opacity"]) : defaults.opacity,
-		textAlign: merged["text-align"] ? unquote(merged["text-align"]) : defaults.textAlign,
+		fontWeight: merged["font-weight"]
+			? sanitizeCssToken(unquote(merged["font-weight"]), /^[a-zA-Z0-9-]+$/)
+			: defaults.fontWeight,
+		opacity: merged["opacity"]
+			? sanitizeCssToken(unquote(merged["opacity"]), /^[0-9.]+%?$/)
+			: defaults.opacity,
+		textAlign: merged["text-align"]
+			? sanitizeCssToken(unquote(merged["text-align"]), /^[a-zA-Z-]+$/)
+			: defaults.textAlign,
 	}
 }
 
@@ -469,6 +554,17 @@ export function renderVmlDocument(text: string): { html: string; blocks: number 
 			)
 		: "#F1F5F9"
 	const scope: Record<string, number> = { "root.width": 800, "root.height": 600 }
+	const rootId = screen ? unquote(screen.props["id"] ?? "root") : "root"
+	if (rootId !== "root") {
+		scope[`${rootId}.width`] = 800
+		scope[`${rootId}.height`] = 600
+	}
+	if (screen?.properties) {
+		for (const [name, expression] of Object.entries(screen.properties)) {
+			const value = evaluateLength(expression, scope, 0)
+			scope[`${rootId}.${name}`] = value
+		}
+	}
 	const roots = (screen ? screen.children : nodes).filter((node) => node.kind !== "Style")
 	const body = roots.map((node) => renderNode(node, rules, scope, 800, 600)).join("")
 	const blocks = countBlocks(nodes)
