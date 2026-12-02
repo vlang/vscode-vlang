@@ -4,12 +4,12 @@ name: Release
 # itself is named v0.1.15. Both spellings are matched so the convention can
 # change without the workflow silently never firing; a trigger that never
 # matches is invisible until someone wonders why no release appeared.
-# Pre-releases use a hyphen-suffixed tag whose numeric base is the version
-# being worked towards (e.g. 0.2.0-rc.1 for package.json 0.2.1): package.json
-# stays numeric because the Marketplace rejects semver prerelease versions,
-# and the workflow builds a pre-release-marked VSIX for those tags. The next
-# patch version is used for the prerelease so it differs from the eventual
-# stable version, which the Marketplace requires.
+# Pre-releases use a hyphen-suffixed tag on the same numeric base
+# (e.g. 0.3.0-rc.1 for package.json 0.3.0): package.json stays numeric because
+# the Marketplace rejects semver prerelease versions, and the workflow builds a
+# pre-release-marked VSIX for those tags. Following the Marketplace guidance,
+# stable releases use an even minor and prereleases use an odd minor, so a
+# version number can never be both a prerelease and a stable release.
 on:
   push:
     tags:
@@ -36,8 +36,8 @@ jobs:
     # No `id-token: write` here: this job runs `npm ci`, tests, build, and
     # packaging before publishing, so any of that code could request an OIDC
     # token. Publishing below uses PATs; a future switch to trusted
-    # publishing (`vsce publish --oidc`) needs a separate minimal publish
-    # job that only gets `id-token: write` and the built VSIX.
+    # publishing (`vsce publish --oidc`) needs a separate minimal publish job
+    # that only gets `id-token: write` and the built VSIX.
     permissions:
       contents: write
       # Read the CI workflow runs to refuse publishing a tag whose SHA never
@@ -61,15 +61,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Check tag matches package.json version
-        # Stable tags (`0.2.1`) must equal package.json. Prereleases use a
-        # hyphen-suffixed tag whose numeric base is the version being worked
-        # towards, while package.json carries the NEXT patch version so the
-        # published prerelease and the eventual stable release have distinct
-        # numeric versions (Marketplace requires that). For example, with
-        # package.json 0.2.1, `0.2.0-rc.1` publishes 0.2.1 as a prerelease;
-        # the matching stable is a later tag `0.2.2`. package.json itself
-        # stays numeric because the Marketplace rejects semver prerelease
-        # versions such as `0.3.0-rc.1`.
+        # The tag must equal package.json (a prerelease adds a hyphen suffix
+        # to that same number, e.g. 0.3.0-rc.1 for package.json 0.3.0).
+        # package.json stays numeric because the Marketplace rejects semver
+        # prerelease versions such as `0.3.0-rc.1`. To keep prerelease and
+        # stable versions distinct (Marketplace requirement), stable releases
+        # use an even minor and prereleases use an odd minor, following the
+        # Marketplace guidance.
         run: |
           tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
@@ -77,18 +75,21 @@ jobs:
             echo "package.json version $pkg has a hyphen suffix; the Marketplace rejects semver prerelease versions. Keep package.json numeric (e.g. 0.3.0)."
             exit 1
           fi
+          minor="$(printf '%s' "$pkg" | cut -d. -f2)"
           if [ "$tag" = "$pkg" ]; then
+            if [ $((minor % 2)) -ne 0 ]; then
+              echo "Stable release $pkg uses an odd minor; VS Code recommends even minors for stable releases (e.g. 0.2.0) and odd minors for prereleases (e.g. 0.3.0)."
+              exit 1
+            fi
             echo "PRE_RELEASE=" >> "$GITHUB_ENV"
-          elif [ "$tag" != "${tag%%-*}" ]; then
-            base="${tag%%-*}"
-            next="$(node -e "const p=process.argv[1].split('.'); p[2]=String(Number(p[2])+1); console.log(p.join('.'))" "$base")"
-            if [ "$pkg" != "$next" ]; then
-              echo "Prerelease tag $GITHUB_REF_NAME (base $base) requires package.json version $next, got $pkg."
+          elif [ "${tag%%-*}" = "$pkg" ] && [ "$tag" != "${tag%%-*}" ]; then
+            if [ $((minor % 2)) -eq 0 ]; then
+              echo "Prerelease $pkg uses an even minor; VS Code recommends odd minors for prereleases (e.g. 0.3.0) and even minors for stable releases (e.g. 0.2.0)."
               exit 1
             fi
             echo "PRE_RELEASE=--pre-release" >> "$GITHUB_ENV"
           else
-            echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg (expected $pkg, or <previous-patch>-rc.N for pre-releases)"
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg (expected $pkg, or $pkg-<suffix> for pre-releases)"
             exit 1
           fi
         if: startsWith(github.ref, 'refs/tags/')
