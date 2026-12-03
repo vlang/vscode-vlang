@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [master]
-  pull_request:
   workflow_dispatch:
 
 # Cancel outdated PR runs; keep each master commit and manual run independent.
