@@ -117,7 +117,12 @@ function parsePropLine(line: string): [string, string] | undefined {
 function parseBody(
 	body: string,
 	styleMode = false,
-): { props: Record<string, string>; properties: Record<string, string>; rules: VmlStyleRule[]; children: VmlNode[] } {
+): {
+	props: Record<string, string>
+	properties: Record<string, string>
+	rules: VmlStyleRule[]
+	children: VmlNode[]
+} {
 	const props: Record<string, string> = {}
 	const properties: Record<string, string> = {}
 	const rules: VmlStyleRule[] = []
