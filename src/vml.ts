@@ -738,15 +738,18 @@ function parseRule(
 		}
 		// A nested `> Button` header only parses joined to its parent, so
 		// validate the joined form; the recursion below drops combos that
-		// still fail for a particular parent group.
+		// still fail for a particular parent group. A leading `&` refers to
+		// the parent selector itself (CSS nesting), so it always joins.
 		const joins = splitSelectorGroups(block.header).some(
 			(childGroup) =>
 				childGroup.length > 0 &&
-				groups.some(
-					(group) =>
-						group.parsed !== undefined &&
-						parseSelectorHeader(`${group.parsed.selector} ${childGroup}`) !== undefined,
-				),
+				(childGroup.startsWith("&") ||
+					groups.some(
+						(group) =>
+							group.parsed !== undefined &&
+							parseSelectorHeader(`${group.parsed.selector} ${childGroup}`) !==
+								undefined,
+					)),
 		)
 		if (joins) {
 			return true
@@ -787,14 +790,13 @@ function parseRule(
 				continue
 			}
 			for (const childGroup of splitSelectorGroups(block.header)) {
+				// `&` refers to the parent selector (CSS nesting): fold it
+				// into the parent instead of treating it as a child compound.
+				const joinedHeader = childGroup.startsWith("&")
+					? `${parsed.selector}${childGroup.slice(1)}`
+					: `${parsed.selector} ${childGroup}`
 				rules.push(
-					...parseRule(
-						full,
-						`${parsed.selector} ${childGroup}`,
-						block.body,
-						block.offset,
-						block.bodyOffset,
-					),
+					...parseRule(full, joinedHeader, block.body, block.offset, block.bodyOffset),
 				)
 			}
 		}
@@ -918,7 +920,12 @@ function parseBody(
 		// is skipped here and parsed as a block on the next iteration.
 		const newline = body.indexOf("\n", index)
 		const lineEnd = newline === -1 ? body.length : newline
-		const line = body.slice(index, lineEnd).trim()
+		const rawLine = body.slice(index, lineEnd)
+		const braceInLine = rawLine.indexOf("{")
+		// Compact syntax may place a child block after props on one line,
+		// e.g. `x: 30 y: 40 Label { id: child }`. Consume only the props
+		// before the brace here and leave the block for the next iteration.
+		const line = (braceInLine === -1 ? rawLine : rawLine.slice(0, braceInLine)).trim()
 		if (line) {
 			for (const [key, value] of parsePropSegments(line)) {
 				if (value !== "") {
@@ -926,7 +933,11 @@ function parseBody(
 				}
 			}
 		}
-		index = newline === -1 ? body.length : newline + 1
+		if (braceInLine !== -1) {
+			index = index + braceInLine
+		} else {
+			index = newline === -1 ? body.length : newline + 1
+		}
 	}
 	return { props, rules, children }
 }
