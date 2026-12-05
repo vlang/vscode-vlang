@@ -1,6 +1,10 @@
+import * as fs from "node:fs"
+import * as os from "node:os"
 import * as path from "path"
 import * as vscode from "vscode"
 import {
+	parseFailedAssert,
+	parsePanicMessage,
 	parseTestFile,
 	parseTestFileStatus,
 	parseTestOutput,
@@ -157,21 +161,20 @@ export class VTestExplorer implements vscode.Disposable {
 	 * holds neither outcomes nor a file-level status — a compile error, a
 	 * timeout, a missing compiler — are the items errored with the reason.
 	 */
-	private reportFileResults(
+	private async reportFileResults(
 		run: vscode.TestRun,
 		items: vscode.TestItem[],
 		output: string,
 		errorMessage?: string,
-	): void {
+	): Promise<void> {
 		const outcomes = parseTestOutput(output)
 		const status = parseTestFileStatus(output)
 		const byName = new Map(outcomes.map((outcome) => [outcome.name, outcome]))
 		const failed = outcomes.some((outcome) => !outcome.passed)
+		const panicMessage = parsePanicMessage(output)
 		for (const item of items) {
 			const testName = selectionForItemId(item.id)?.name
 			if (testName === undefined) {
-				// A file item aggregates the run: it passes only when something
-				// ran and nothing failed.
 				if (outcomes.length > 0) {
 					if (failed) {
 						run.failed(item, new vscode.TestMessage("One or more tests failed."))
@@ -194,17 +197,47 @@ export class VTestExplorer implements vscode.Disposable {
 					run.passed(item)
 				} else {
 					run.failed(item, new vscode.TestMessage(outcome.message ?? "Failed"))
+					// Failed-assert diff view
+					const parsed = parseFailedAssert(outcome.message ?? "")
+					if (parsed) {
+						await this.openFailedAssertDiff(parsed.left, parsed.right, testName)
+					}
 				}
+			} else if (panicMessage) {
+				// Panic in an earlier test marked this one as skipped.
+				run.skipped(item)
+				// Annotate via a failed? TestRun has no skip message; use errored with message?
+				// Keep skipped but show message in output channel.
+				run.appendOutput(`[skipped] ${testName}: ${panicMessage}\r\n`, undefined, item)
 			} else if (status === "passed") {
-				// A file-level OK means every test in it passed. With `-stats`
-				// each one is named above, so reaching here means the output
-				// predates that flag.
 				run.passed(item)
 			} else {
-				// Not in the output means it did not run, which is a different
-				// problem from running and failing.
 				run.errored(item, new vscode.TestMessage(errorMessage ?? "This test did not run."))
 			}
+		}
+	}
+
+	private async openFailedAssertDiff(
+		left: string,
+		right: string,
+		testName: string,
+	): Promise<void> {
+		try {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v-assert-"))
+			const leftPath = path.join(dir, "left.txt")
+			const rightPath = path.join(dir, "right.txt")
+			fs.writeFileSync(leftPath, left)
+			fs.writeFileSync(rightPath, right)
+			const leftUri = vscode.Uri.file(leftPath)
+			const rightUri = vscode.Uri.file(rightPath)
+			await vscode.commands.executeCommand(
+				"vscode.diff",
+				leftUri,
+				rightUri,
+				`Assert diff: ${testName}`,
+			)
+		} catch {
+			// ignore
 		}
 	}
 
@@ -279,7 +312,7 @@ export class VTestExplorer implements vscode.Disposable {
 				// A failing run still names its tests; only the items with no
 				// outcome take the failure message, which names the timeout
 				// when the run never finished.
-				this.reportFileResults(
+				await this.reportFileResults(
 					run,
 					items,
 					output,
@@ -288,11 +321,14 @@ export class VTestExplorer implements vscode.Disposable {
 						: undefined,
 				)
 			} else {
+				const compilerError = (output.match(/[^\n]*:\d+:\d+:\s*error:[^\n]*/) || [])[0]
 				const message = result.timedOut
 					? `The test run timed out after ${runTimeoutMs / 1000} seconds.`
 					: result.code === null
 						? "Could not start the test process."
-						: `The test run failed (exit code ${result.code}).`
+						: compilerError
+							? compilerError.trim()
+							: `The test run failed (exit code ${result.code}).`
 				for (const item of items) {
 					run.errored(item, new vscode.TestMessage(message))
 				}

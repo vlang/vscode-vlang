@@ -22,6 +22,7 @@ import {
 	processTreeKillCommand,
 } from "./processExecution"
 import { migratedSetting } from "./settings"
+import { applyProfileFlags } from "./profiles"
 
 interface VTaskDefinition extends vscode.TaskDefinition {
 	type: "v"
@@ -194,6 +195,7 @@ function createVTask(
 ): vscode.Task {
 	const folder = workspaceFolderForScope(target.scope)
 	const command = resolvedVCommand(folder) || configuredVCommand(folder)
+	const profiledArgs = applyProfileFlags(args, undefined, folder?.uri)
 	const definition: VTaskDefinition = {
 		type: "v",
 		action,
@@ -212,17 +214,17 @@ function createVTask(
 					return Promise.resolve(
 						new VProcessTerminal(
 							command,
-							coverageArgsForRun(args, run?.directory),
+							coverageArgsForRun(profiledArgs, run?.directory),
 							target.cwd,
 							run ? () => coverage.beginRun(run) : undefined,
 							run ? () => void coverage.endRun(run) : undefined,
 						),
 					)
 				})
-			: new vscode.ProcessExecution(command, args, { cwd: target.cwd }),
+			: new vscode.ProcessExecution(command, profiledArgs, { cwd: target.cwd }),
 		["$vls"],
 	)
-	task.detail = `${command} ${args.join(" ")}`
+	task.detail = `${command} ${profiledArgs.join(" ")}`
 	task.presentationOptions = {
 		clear: true,
 		echo: true,
@@ -444,7 +446,14 @@ export class VTaskManager implements vscode.Disposable {
 				void showMissingVCompiler(folder)
 				return undefined
 			}
-			this.activeExecutions.get(executionKey)?.terminate()
+			const previous = this.activeExecutions.get(executionKey)
+			// Only terminate a previous execution that is still running. The test
+			// harness resolves on onDidEndTaskProcess, which fires before
+			// onDidEndTask clears this map, so an already-finished execution can
+			// still be present here. Terminating it logs "Task to terminate not
+			// found" and, on macOS, races the next task's terminal teardown.
+			if (previous && vscode.tasks.taskExecutions.includes(previous)) previous.terminate()
+			else if (previous) this.activeExecutions.delete(executionKey)
 			const execution = await vscode.tasks.executeTask(task)
 			if (this.disposed) {
 				execution.terminate()

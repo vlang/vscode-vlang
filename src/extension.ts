@@ -4,6 +4,19 @@ import { createExtensionAPI } from "./extensionAPI"
 import { vDocumentSelector } from "./documentSelector"
 import { registerDebugger } from "./debugger"
 import { registerFolding } from "./folding"
+import { GgColorProvider } from "./ggColors"
+import { VSemanticTokensProvider, legend } from "./semanticTokens"
+import { EmbedHoverProvider } from "./embedHover"
+import { VebRoutesProvider } from "./vebRoutes"
+import { TodoTreeProvider } from "./todoTree"
+import { VModCompletionProvider } from "./vmodCompletion"
+import { VModValidationProvider } from "./vmodValidation"
+import { DependencyQuickFixProvider } from "./dependencyQuickFix"
+import { CInteropController } from "./cInteropProvider"
+import { showDuplicateFunctions } from "./duplicateAnalysis"
+import { showProfileReport } from "./profiler"
+import { getCompilerWorker } from "./compiler/worker"
+import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
 import { registerStatusBar } from "./statusBar"
@@ -21,6 +34,9 @@ import { requiresServerRestart } from "./serverRestart"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
+import { CompilerDiagnosticsController } from "./compilerDiagnostics"
+import { VlsHealthMonitor } from "./vlsHealth"
+import { runDoctor } from "./doctor"
 import { registerTestGutter } from "./testGutter"
 import { ToolManager } from "./toolManager"
 
@@ -30,6 +46,7 @@ import { ToolManager } from "./toolManager"
  * user has disabled it, and `undefined` is what says so.
  */
 let vlsManager: VlsManager | undefined
+const vlsHealthMonitor = new VlsHealthMonitor()
 
 /** The API other extensions can use to resolve the V compiler.
  *
@@ -67,22 +84,104 @@ async function workspaceTouchesV(): Promise<boolean> {
 
 /** Start the language server, reporting the failures its own recovery cannot. */
 async function startVls(taskManager: VTaskManager): Promise<boolean> {
-	const manager = new VlsManager(taskManager)
+	const manager = new VlsManager(taskManager, (reason) => {
+		log(`VLS health: ${reason}`)
+		vlsHealthMonitor.recordCrash(new Error(reason))
+	})
 	if (await manager.restart()) {
 		vlsManager = manager
+		vlsHealthMonitor.clearOverride()
 		return true
 	}
-	// A failed start is not fatal: non-LSP features still work. The manager has
-	// already reported the failure, and returning false keeps the first-open
-	// retry: the next V document tries again instead of leaving VLS stopped.
 	log("Failed to start VLS.")
+	vlsHealthMonitor.recordCrash(new Error("VLS failed to start"))
 	manager.dispose()
 	return false
+}
+
+/** Whether compiler diagnostics should publish right now. */
+function shouldRunCompilerDiagnostics(): boolean {
+	const engine = vscode.workspace.getConfiguration("v.diagnostics").get<string>("engine", "auto")
+	if (engine === "compiler") return true
+	if (engine === "vls") return false
+	return vlsHealthMonitor.isOverridden() || !(vlsManager?.isRunning() ?? false)
 }
 
 export async function activate(context: ExtensionContext): Promise<void> {
 	// Register output channels so users can open them even without VLS.
 	context.subscriptions.push(outputChannel, vlsOutputChannel)
+	context.subscriptions.push(
+		vscode.languages.registerColorProvider({ language: "v" }, new GgColorProvider()),
+	)
+	context.subscriptions.push(
+		vscode.window.registerTreeDataProvider("v.vebRoutes", new VebRoutesProvider()),
+	)
+	context.subscriptions.push(
+		vscode.window.registerTreeDataProvider("v.todos", new TodoTreeProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerCompletionItemProvider(
+			{ language: "v.mod" },
+			new VModCompletionProvider(),
+		),
+	)
+	const vmodValidation = new VModValidationProvider()
+	context.subscriptions.push(vmodValidation)
+	vmodValidation.activate(context)
+	const cInterop = new CInteropController()
+	context.subscriptions.push(cInterop)
+	cInterop.activate(context)
+	// Compiler fallback navigation: active only when VLS is not running.
+	const compilerActive = () =>
+		vlsHealthMonitor.isOverridden() || !(vlsManager?.isRunning() ?? false)
+	context.subscriptions.push(
+		vscode.languages.registerDefinitionProvider(
+			{ language: "v" },
+			{
+				provideDefinition: (doc, pos) =>
+					compilerActive() ? getCompilerWorker().getDefinition(doc.uri, pos) : undefined,
+			},
+		),
+		vscode.languages.registerReferenceProvider(
+			{ language: "v" },
+			{
+				provideReferences: (doc, pos) =>
+					compilerActive() ? getCompilerWorker().getReferences(doc.uri, pos) : [],
+			},
+		),
+		vscode.languages.registerRenameProvider(
+			{ language: "v" },
+			{
+				provideRenameEdits: (doc, pos, newName) =>
+					compilerActive()
+						? getCompilerWorker().rename(doc.uri, pos, newName)
+						: undefined,
+			},
+		),
+		vscode.languages.registerCompletionItemProvider(
+			{ language: "v" },
+			{
+				provideCompletionItems: (doc, pos) =>
+					compilerActive() ? getCompilerWorker().completeMembers(doc.uri, pos) : [],
+			},
+		),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerCodeActionsProvider(
+			{ language: "v" },
+			new DependencyQuickFixProvider(),
+		),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerDocumentSemanticTokensProvider(
+			{ language: "v" },
+			new VSemanticTokensProvider(),
+			legend,
+		),
+	)
 	const taskManager = registerVTasks(context)
 
 	// Register the debugger so a V program can be launched under gdb. The compile
@@ -161,6 +260,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	const errorLens = new ErrorLensController()
 	context.subscriptions.push(errorLens)
+	const compilerDiagnostics = new CompilerDiagnosticsController(
+		undefined,
+		shouldRunCompilerDiagnostics,
+	)
+	context.subscriptions.push(compilerDiagnostics)
+	compilerDiagnostics.activate(context)
 
 	const importCost = new ImportCostController()
 	context.subscriptions.push(importCost)
@@ -197,6 +302,80 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	// Register commands regardless of whether VLS is enabled
 	await registerCommands(context)
+	registerContributorCommands(context)
+	const shellOut = async (args: string[]) => {
+		const term = vscode.window.createTerminal("V")
+		term.show()
+		term.sendText(
+			[vscode.workspace.getConfiguration("v").get("executablePath", "v"), ...args].join(" "),
+		)
+	}
+	for (const [cmd, args] of [
+		["v.vpm.install", ["install"]],
+		["v.vpm.update", ["update"]],
+		["v.vpm.remove", ["remove"]],
+		["v.vpm.outdated", ["outdated"]],
+		["v.vpm.upgradeAll", ["upgrade"]],
+		["v.vpm.why", ["why"]],
+		["v.watch", ["watch", "run"]],
+		["v.vself", ["self"]],
+		["v.where", ["where"]],
+		["v.repl", ["repl"]],
+		["v.newProject", ["new"]],
+	] as [string, string[]][]) {
+		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
+	}
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.profile", () => shellOut(["-profile", "run", "."])),
+		vscode.commands.registerCommand("v.showTimings", () =>
+			shellOut(["-show-timings", "run", "."]),
+		),
+		vscode.commands.registerCommand("v.flameGraph", () => showProfileReport()),
+		vscode.commands.registerCommand("v.profileReport", () => showProfileReport()),
+		vscode.commands.registerCommand("v.duplicateFunctions", () => showDuplicateFunctions()),
+		vscode.commands.registerCommand("v.scratch", async () => {
+			const doc = await vscode.workspace.openTextDocument({
+				language: "v",
+				content: "fn main() {\n\tprintln('scratch')\n}\n",
+			})
+			await vscode.window.showTextDocument(doc)
+		}),
+	)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.generateCompileFlags", async () => {
+			const { writeCompileFlagsFile } = await import("./profiles")
+			await writeCompileFlagsFile()
+			vscode.window.showInformationMessage("Generated .vscode/v-compile-flags.json")
+		}),
+	)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.selectBuildProfile", async () => {
+			const { profileNames, setSelectedProfileName } = await import("./profiles")
+			const pick = await vscode.window.showQuickPick(profileNames(), {
+				placeHolder: "Select build profile",
+			})
+			if (pick) await setSelectedProfileName(pick)
+		}),
+	)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.engine.status", () => {
+			vscode.window.showInformationMessage(
+				`V engine: ${vscode.workspace.getConfiguration("v").get("engine")}`,
+			)
+		}),
+	)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.doctor", async () => {
+			const result = runDoctor()
+			const panel = vscode.window.createWebviewPanel(
+				"vDoctor",
+				"V Doctor",
+				vscode.ViewColumn.One,
+				{},
+			)
+			panel.webview.html = `<pre>${result.markdown.replace(/</g, "&lt;")}</pre>`
+		}),
+	)
 
 	// Only start the language server if the user enabled it in settings.
 	// VlsManager owns the client: it version-gates the server, serializes starts
@@ -264,6 +443,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			if (!vlsManager) {
 				vlsManager = new VlsManager(taskManager)
 			}
+			vlsHealthMonitor.clearOverride()
 			await vlsManager.restart()
 		},
 		() => vlsManager?.isRunning() ?? false,
