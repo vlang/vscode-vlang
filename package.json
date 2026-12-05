@@ -842,6 +842,86 @@
 				"command": "v.contributor.runFullSuite",
 				"title": "Run Full Suite",
 				"category": "V"
+			},
+			{
+				"command": "v.contributor.cleanCode",
+				"title": "Clean Code",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.formatCheck",
+				"title": "Format Check",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.markdownCheck",
+				"title": "Markdown Check",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.vetVlib",
+				"title": "Vet vlib",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.missingDocs",
+				"title": "Missing Docs",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.fetchUpstream",
+				"title": "Fetch Upstream",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.installFmtHook",
+				"title": "Install Fmt Hook",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.removeFmtHook",
+				"title": "Remove Fmt Hook",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.bisect",
+				"title": "Bisect Regression",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.buildTools",
+				"title": "Build Tools",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.buildExamples",
+				"title": "Build Examples",
+				"category": "V"
+			},
+			{
+				"command": "v.where",
+				"title": "Where",
+				"category": "V"
+			},
+			{
+				"command": "v.profile",
+				"title": "Profile",
+				"category": "V"
+			},
+			{
+				"command": "v.showTimings",
+				"title": "Show Timings",
+				"category": "V"
+			},
+			{
+				"command": "v.repl",
+				"title": "REPL",
+				"category": "V"
+			},
+			{
+				"command": "v.generateCompileFlags",
+				"title": "Generate Compile Flags",
+				"category": "V"
 			}
 		],
 		"menus": {
@@ -1230,7 +1310,16 @@
 					}
 				]
 			}
-		]
+		],
+		"views": {
+			"explorer": [
+				{
+					"id": "v.vebRoutes",
+					"name": "VEB Routes",
+					"when": "workspaceHasVFiles"
+				}
+			]
+		}
 	},
 	"activationEvents": [
 		"onCommand:v.pickProcess",

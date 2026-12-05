@@ -251,9 +251,20 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		["v.vpm.why", ["why"]],
 		["v.watch", ["watch", "run"]],
 		["v.vself", ["self"]],
+		["v.where", ["where"]],
+		["v.profile", ["-profile"]],
+		["v.showTimings", ["-show-timings"]],
+		["v.repl", []],
 	] as [string, string[]][]) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.generateCompileFlags", async () => {
+			const { writeCompileFlagsFile } = await import("./profiles")
+			await writeCompileFlagsFile()
+			vscode.window.showInformationMessage("Generated .vscode/v-compile-flags.json")
+		}),
+	)
 	context.subscriptions.push(
 		vscode.commands.registerCommand("v.selectBuildProfile", async () => {
 			const { profileNames, setSelectedProfileName } = await import("./profiles")

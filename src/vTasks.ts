@@ -22,6 +22,7 @@ import {
 	processTreeKillCommand,
 } from "./processExecution"
 import { migratedSetting } from "./settings"
+import { applyProfileFlags } from "./profiles"
 
 interface VTaskDefinition extends vscode.TaskDefinition {
 	type: "v"
@@ -194,6 +195,7 @@ function createVTask(
 ): vscode.Task {
 	const folder = workspaceFolderForScope(target.scope)
 	const command = resolvedVCommand(folder) || configuredVCommand(folder)
+	const profiledArgs = applyProfileFlags(args)
 	const definition: VTaskDefinition = {
 		type: "v",
 		action,
@@ -212,17 +214,17 @@ function createVTask(
 					return Promise.resolve(
 						new VProcessTerminal(
 							command,
-							coverageArgsForRun(args, run?.directory),
+							coverageArgsForRun(profiledArgs, run?.directory),
 							target.cwd,
 							run ? () => coverage.beginRun(run) : undefined,
 							run ? () => void coverage.endRun(run) : undefined,
 						),
 					)
 				})
-			: new vscode.ProcessExecution(command, args, { cwd: target.cwd }),
+			: new vscode.ProcessExecution(command, profiledArgs, { cwd: target.cwd }),
 		["$vls"],
 	)
-	task.detail = `${command} ${args.join(" ")}`
+	task.detail = `${command} ${profiledArgs.join(" ")}`
 	task.presentationOptions = {
 		clear: true,
 		echo: true,

@@ -19,19 +19,42 @@ export function isContributorWorkspace(): boolean {
 	}
 }
 
+const COMMANDS: [string, string[]][] = [
+	["v.contributor.rebuild", ["self"]],
+	["v.contributor.testCompiler", ["test-self"]],
+	["v.contributor.runFullSuite", ["test-all"]],
+	["v.contributor.cleanCode", ["fmt", "-check"]],
+	["v.contributor.formatCheck", ["fmt", "-check"]],
+	["v.contributor.markdownCheck", ["check-md"]],
+	["v.contributor.vetVlib", ["vet", "vlib"]],
+	["v.contributor.missingDocs", ["missdoc"]],
+	["v.contributor.fetchUpstream", []],
+	["v.contributor.installFmtHook", ["git-fmt-hook", "install"]],
+	["v.contributor.removeFmtHook", ["git-fmt-hook", "remove"]],
+	["v.contributor.buildTools", ["build-tools"]],
+	["v.contributor.buildExamples", ["build-examples"]],
+]
+
 export function registerContributorCommands(context: vscode.ExtensionContext): void {
 	if (!isContributorWorkspace()) return
 	const shellOut = (args: string[]) => {
 		const term = vscode.window.createTerminal("V Contributor")
 		term.show()
-		term.sendText(["v", ...args].join(" "))
+		if (args.length === 0) {
+			term.sendText("git fetch upstream")
+		} else {
+			term.sendText(["v", ...args].join(" "))
+		}
 	}
-	const cmds: [string, string[]][] = [
-		["v.contributor.rebuild", ["self"]],
-		["v.contributor.testCompiler", ["test-self"]],
-		["v.contributor.runFullSuite", ["test-all"]],
-	]
-	for (const [cmd, args] of cmds) {
+	for (const [cmd, args] of COMMANDS) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}
+	// bisect uses oldv
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.contributor.bisect", () => {
+			const term = vscode.window.createTerminal("V Bisect")
+			term.show()
+			term.sendText("oldv bisect")
+		}),
+	)
 }
