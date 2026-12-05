@@ -922,6 +922,16 @@
 				"command": "v.generateCompileFlags",
 				"title": "Generate Compile Flags",
 				"category": "V"
+			},
+			{
+				"command": "v.duplicateFunctions",
+				"title": "Duplicate Function Analysis",
+				"category": "V"
+			},
+			{
+				"command": "v.newProject",
+				"title": "New Project",
+				"category": "V"
 			}
 		],
 		"menus": {

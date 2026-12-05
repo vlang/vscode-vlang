@@ -8,6 +8,7 @@ import { GgColorProvider } from "./ggColors"
 import { VSemanticTokensProvider, legend } from "./semanticTokens"
 import { EmbedHoverProvider } from "./embedHover"
 import { VebRoutesProvider } from "./vebRoutes"
+import { TodoTreeProvider } from "./todoTree"
 import { VModCompletionProvider } from "./vmodCompletion"
 import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
@@ -97,6 +98,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	)
 	context.subscriptions.push(
 		vscode.window.registerTreeDataProvider("v.vebRoutes", new VebRoutesProvider()),
+	)
+	context.subscriptions.push(
+		vscode.window.registerTreeDataProvider("v.todos", new TodoTreeProvider()),
 	)
 	context.subscriptions.push(
 		vscode.languages.registerCompletionItemProvider(
@@ -255,6 +259,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		["v.profile", ["-profile"]],
 		["v.showTimings", ["-show-timings"]],
 		["v.repl", []],
+		["v.duplicateFunctions", ["vet"]],
+		["v.newProject", ["new"]],
 	] as [string, string[]][]) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}

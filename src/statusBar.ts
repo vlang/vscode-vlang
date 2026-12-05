@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
+import { runDoctor } from "./doctor"
 
 /** What the status bar item reports.
  *
@@ -78,6 +79,31 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 			}
 		}),
 	)
+
+	// Health indicator driven by Doctor.
+	const health = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9)
+	health.name = "V health"
+	const refreshHealth = () => {
+		try {
+			const result = runDoctor()
+			const icon =
+				result.status === "green"
+					? "$(pass)"
+					: result.status === "yellow"
+						? "$(warning)"
+						: "$(error)"
+			health.text = `${icon} V health`
+			health.tooltip = "Click to run V: Doctor"
+			health.command = "v.doctor"
+			health.show()
+		} catch {
+			health.text = "$(question) V health"
+			health.command = "v.doctor"
+			health.show()
+		}
+	}
+	refreshHealth()
+	context.subscriptions.push(health)
 }
 
 /** Whether the configured tool resolves, read the way the task path reads it.
