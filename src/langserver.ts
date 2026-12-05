@@ -29,7 +29,10 @@ function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean 
 
 /** Whether the V language server is enabled in settings. */
 export function isVlsEnabled(): boolean {
-	return vscode.workspace.getConfiguration("v.vls").get<boolean>("enable", true)
+	const engine = vscode.workspace.getConfiguration("v").get<string>("engine", "auto")
+	if (engine === "compiler") return false
+	const vlsEnabled = vscode.workspace.getConfiguration("v.vls").get<boolean>("enable", true)
+	return vlsEnabled
 }
 
 /** Resolve the VLS executable the same way a server start does. */

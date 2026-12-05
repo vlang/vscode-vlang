@@ -183,12 +183,20 @@ export const CodeLens = class {
 }
 
 export const Range = class {
-	constructor(
-		readonly startLine: number,
-		readonly startCharacter: number,
-		readonly endLine: number,
-		readonly endCharacter: number,
-	) {}
+	start: { line: number; character: number }
+	end: { line: number; character: number }
+	constructor(a: any, b?: any, c?: number, d?: number) {
+		if (typeof a === "number") {
+			this.start = { line: a, character: b ?? 0 }
+			this.end = { line: c ?? a, character: d ?? b ?? 0 }
+		} else {
+			this.start = { line: a?.line ?? 0, character: a?.character ?? 0 }
+			this.end = {
+				line: b?.line ?? this.start.line,
+				character: b?.character ?? this.start.character,
+			}
+		}
+	}
 }
 
 export const StatusBarAlignment = { Left: 1, Right: 2 }
@@ -264,4 +272,20 @@ export const window = {
 			},
 		)
 	},
+}
+export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 }
+
+export const Diagnostic = class {
+	severity: number
+	message: string
+	range: any
+	code: unknown
+	source: string | undefined
+	constructor(range: any, message: string, severity?: number) {
+		this.range = range
+		this.message = message
+		this.severity = severity ?? 0
+		this.code = undefined
+		this.source = undefined
+	}
 }
