@@ -454,6 +454,11 @@
 					],
 					"default": "auto",
 					"description": "Debugger adapter selection."
+				},
+				"v.buildProfile": {
+					"type": "string",
+					"default": "debug",
+					"description": "Selected build profile name."
 				}
 			}
 		},
@@ -739,6 +744,46 @@
 			{
 				"command": "v.engine.status",
 				"title": "Show Engine Status",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.install",
+				"title": "Install Module",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.update",
+				"title": "Update Module",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.remove",
+				"title": "Remove Module",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.outdated",
+				"title": "Show Outdated Modules",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.upgradeAll",
+				"title": "Upgrade All Modules",
+				"category": "V"
+			},
+			{
+				"command": "v.vpm.why",
+				"title": "Why Module",
+				"category": "V"
+			},
+			{
+				"command": "v.watch",
+				"title": "Watch",
+				"category": "V"
+			},
+			{
+				"command": "v.vself",
+				"title": "Rebuild Compiler",
 				"category": "V"
 			}
 		],

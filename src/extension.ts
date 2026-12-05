@@ -4,6 +4,10 @@ import { createExtensionAPI } from "./extensionAPI"
 import { vDocumentSelector } from "./documentSelector"
 import { registerDebugger } from "./debugger"
 import { registerFolding } from "./folding"
+import { GgColorProvider } from "./ggColors"
+import { VSemanticTokensProvider, legend } from "./semanticTokens"
+import { EmbedHoverProvider } from "./embedHover"
+import { VebRoutesProvider } from "./vebRoutes"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
 import { registerStatusBar } from "./statusBar"
@@ -84,6 +88,22 @@ async function startVls(taskManager: VTaskManager): Promise<boolean> {
 export async function activate(context: ExtensionContext): Promise<void> {
 	// Register output channels so users can open them even without VLS.
 	context.subscriptions.push(outputChannel, vlsOutputChannel)
+	context.subscriptions.push(
+		vscode.languages.registerColorProvider({ language: "v" }, new GgColorProvider()),
+	)
+	context.subscriptions.push(
+		vscode.window.registerTreeDataProvider("v.vebRoutes", new VebRoutesProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerDocumentSemanticTokensProvider(
+			{ language: "v" },
+			new VSemanticTokensProvider(),
+			legend,
+		),
+	)
 	const taskManager = registerVTasks(context)
 
 	// Register the debugger so a V program can be launched under gdb. The compile
@@ -198,6 +218,25 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	// Register commands regardless of whether VLS is enabled
 	await registerCommands(context)
+	const shellOut = async (args: string[]) => {
+		const term = vscode.window.createTerminal("V")
+		term.show()
+		term.sendText(
+			[vscode.workspace.getConfiguration("v").get("executablePath", "v"), ...args].join(" "),
+		)
+	}
+	for (const [cmd, args] of [
+		["v.vpm.install", ["install"]],
+		["v.vpm.update", ["update"]],
+		["v.vpm.remove", ["remove"]],
+		["v.vpm.outdated", ["outdated"]],
+		["v.vpm.upgradeAll", ["upgrade"]],
+		["v.vpm.why", ["why"]],
+		["v.watch", ["watch", "run"]],
+		["v.vself", ["self"]],
+	] as [string, string[]][]) {
+		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
+	}
 	context.subscriptions.push(
 		vscode.commands.registerCommand("v.doctor", async () => {
 			const result = runDoctor()
