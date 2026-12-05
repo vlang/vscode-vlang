@@ -8,6 +8,7 @@ import { GgColorProvider } from "./ggColors"
 import { VSemanticTokensProvider, legend } from "./semanticTokens"
 import { EmbedHoverProvider } from "./embedHover"
 import { VebRoutesProvider } from "./vebRoutes"
+import { VModCompletionProvider } from "./vmodCompletion"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
 import { registerStatusBar } from "./statusBar"
@@ -93,6 +94,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	)
 	context.subscriptions.push(
 		vscode.window.registerTreeDataProvider("v.vebRoutes", new VebRoutesProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerCompletionItemProvider(
+			{ language: "v.mod" },
+			new VModCompletionProvider(),
+		),
 	)
 	context.subscriptions.push(
 		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
