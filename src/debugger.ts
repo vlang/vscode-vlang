@@ -358,7 +358,9 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 		}
 		const selection = await selectAdapter(miMode, debuggerPath, workspaceFolder?.uri.fsPath, {
 			pipeTransport: pipeMode,
-			remote: !!vConfiguration.miDebuggerServerAddress?.trim(),
+			remote:
+				vConfiguration.request === "launch" &&
+				!!vConfiguration.miDebuggerServerAddress?.trim(),
 		})
 		if (!selection) {
 			return undefined
@@ -383,8 +385,13 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			const coreFile = (vConfiguration.coreFile ?? "").trim() || undefined
 			const target = (vConfiguration.miDebuggerServerAddress ?? "").trim() || undefined
 			let processId = (vConfiguration.processId ?? "").trim() || undefined
+			const processIdIsCommandRef = !!processId && isCommandReference(processId)
 			if (processId && shouldSkipProcessPicker({ processId, coreFile, target })) {
 				processId = undefined
+			} else if (processId && processIdIsCommandRef) {
+				// Defer: VS Code has not substituted command variables yet.
+				// Keep the reference unresolved here and convert it later in
+				// resolveDebugConfigurationWithSubstitutedVariables.
 			} else if (processId && isCommandReference(processId)) {
 				// Variable substitution has not run yet, so the built-in
 				// adapter cannot defer to a picker command: run ours now.
@@ -436,7 +443,8 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			// because neither adapter recognizes `processId`. The target comes
 			// from miDebuggerServerAddress first, so a remote attach validates
 			// even without a PID — and when both are set the target wins.
-			const fields = dapAttachFields({ processId, coreFile, target })
+			const processIdForFields = processId && isCommandReference(processId) ? "" : processId
+			const fields = dapAttachFields({ processId: processIdForFields, coreFile, target })
 			if ("error" in fields) {
 				void vscode.window.showErrorMessage(fields.error)
 				return undefined
@@ -459,6 +467,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				request: "attach",
 				program: vConfiguration.program,
 				...(fields.pid !== undefined ? { pid: fields.pid } : {}),
+				...(processId && isCommandReference(processId) ? { processId } : {}),
 				...(fields.coreFile ? { coreFile: fields.coreFile } : {}),
 				// GDB DAP takes `target` for a remote, but lldb-dap has no such
 				// field: it attaches to a debug server via `gdb-remote` in
@@ -488,7 +497,9 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 								: {}),
 						}),
 			}
-			delete (resolved as Partial<VDebugConfiguration>).processId
+			if (!(processId && isCommandReference(processId))) {
+				delete (resolved as Partial<VDebugConfiguration>).processId
+			}
 			return resolved
 		}
 		return vscode.window.withProgress(
@@ -600,6 +611,18 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 		configuration: vscode.DebugConfiguration,
 	): Promise<vscode.DebugConfiguration | undefined> {
 		const vConfiguration = configuration as VDebugConfiguration
+		// Defer PID conversion for attach requests whose processId was an
+		// unresolved command reference at the first hook.
+		if (configuration.type === "v" && configuration.request === "attach") {
+			const pidText = (vConfiguration.processId ?? "").trim()
+			if (pidText && !isCommandReference(pidText)) {
+				const pid = Number(pidText)
+				if (Number.isInteger(pid) && pid > 0) {
+					;(configuration as { pid?: number }).pid = pid
+				}
+				delete (vConfiguration as Partial<VDebugConfiguration>).processId
+			}
+		}
 		if (
 			configuration.type !== "v" ||
 			configuration.request !== "launch" ||
@@ -731,7 +754,7 @@ class VDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFac
 	): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
 		const config = session.configuration as VDebugConfiguration
 		const miMode = config.MIMode === "lldb" ? "lldb" : "gdb"
-		const folder = vscode.workspace.workspaceFolders?.[0]
+		const folder = session.workspaceFolder ?? vscode.workspace.workspaceFolders?.[0]
 		if (config.pipeTransport) {
 			// The pipe resolves before the local debugger below: a
 			// remote-only session has no local debugger to resolve, and
@@ -749,7 +772,11 @@ class VDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFac
 				...(pt.pipeEnv ? { env: pt.pipeEnv } : {}),
 			}
 			if (miMode === "lldb") {
-				return new vscode.DebugAdapterExecutable(pipePath, pipeTransportArgs(pt), pipeOptions)
+				return new vscode.DebugAdapterExecutable(
+					pipePath,
+					pipeTransportArgs(pt),
+					pipeOptions,
+				)
 			}
 			// Remote gdb still needs the source mapping and setup commands;
 			// only the local printers script is skipped, since its path does
