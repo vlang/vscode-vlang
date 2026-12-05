@@ -858,7 +858,12 @@ function parseBody(
 	const rules: VmlStyleRule[] = []
 	const children: VmlNode[] = []
 	let index = 0
+	let pbi = 0
 	while (index < body.length) {
+		pbi++
+		if (pbi > 1000) {
+			break
+		}
 		while (index < body.length && /\s/.test(body[index] ?? "")) {
 			index++
 		}
@@ -925,7 +930,27 @@ function parseBody(
 		// Compact syntax may place a child block after props on one line,
 		// e.g. `x: 30 y: 40 Label { id: child }`. Consume only the props
 		// before the brace here and leave the block for the next iteration.
-		const line = (braceInLine === -1 ? rawLine : rawLine.slice(0, braceInLine)).trim()
+		// The block header is the trailing token before the brace when it
+		// does not contain `:` (i.e. it is not itself a `key: value` prop)
+		// and a prop precedes it; everything before that token is props.
+		let propsSlice = braceInLine === -1 ? rawLine : rawLine.slice(0, braceInLine)
+		let headerStart = braceInLine
+		if (braceInLine !== -1) {
+			const trimmed = propsSlice.trimEnd()
+			const lastSpace = trimmed.lastIndexOf(" ")
+			const lastToken = lastSpace === -1 ? trimmed : trimmed.slice(lastSpace + 1)
+			const beforeToken = lastSpace === -1 ? "" : trimmed.slice(0, lastSpace)
+			if (
+				lastToken.length > 0 &&
+				/[A-Za-z.#*]/.test(lastToken[0] ?? "") &&
+				!lastToken.includes(":") &&
+				beforeToken.includes(":")
+			) {
+				propsSlice = beforeToken
+				headerStart = lastSpace + 1
+			}
+		}
+		const line = propsSlice.trim()
 		if (line) {
 			for (const [key, value] of parsePropSegments(line)) {
 				if (value !== "") {
@@ -934,7 +959,10 @@ function parseBody(
 			}
 		}
 		if (braceInLine !== -1) {
-			index = index + braceInLine
+			// Leave any detected block header + brace for the next iteration;
+			// always advance by at least one character to avoid an infinite loop.
+			const next = headerStart < braceInLine ? index + headerStart : index + braceInLine
+			index = Math.max(next, index + 1)
 		} else {
 			index = newline === -1 ? body.length : newline + 1
 		}
@@ -1111,7 +1139,12 @@ export function parseVml(text: string): VmlNode[] {
 	const globals: VmlStyleRule[] = []
 	const globalVars: Record<string, string> = {}
 	let index = 0
+	let iter = 0
 	while (index < clean.length) {
+		iter++
+		if (iter > 1000) {
+			break
+		}
 		while (index < clean.length && /\s/.test(clean[index] ?? "")) {
 			index++
 		}
