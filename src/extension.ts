@@ -10,6 +10,7 @@ import { EmbedHoverProvider } from "./embedHover"
 import { VebRoutesProvider } from "./vebRoutes"
 import { TodoTreeProvider } from "./todoTree"
 import { VModCompletionProvider } from "./vmodCompletion"
+import { VModValidationProvider } from "./vmodValidation"
 import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
@@ -108,6 +109,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			new VModCompletionProvider(),
 		),
 	)
+	const vmodValidation = new VModValidationProvider()
+	context.subscriptions.push(vmodValidation)
+	vmodValidation.activate(context)
 	context.subscriptions.push(
 		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
 	)
