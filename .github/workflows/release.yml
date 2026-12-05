@@ -80,7 +80,7 @@ jobs:
           # Detect a repeated RC that reuses an already-published numeric version:
           # rc.2 with the same package.json as rc.1 would otherwise pass with
           # --skip-duplicate and silently leave the gallery unchanged.
-          published="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}}")" || echo "")"
+          published="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}}") || echo "")"
           if [ "$published" = "$pkg" ]; then
             echo "Version $pkg is already published to Open VSX; bump package.json for this prerelease (a distinct numeric version is required per RC)."
             exit 1
@@ -149,6 +149,8 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - name: Install dependencies
+        run: npm ci
       - name: Download VSIX artifact
         uses: actions/download-artifact@v4
         with:
