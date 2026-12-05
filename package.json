@@ -932,6 +932,16 @@
 				"command": "v.newProject",
 				"title": "New Project",
 				"category": "V"
+			},
+			{
+				"command": "v.flameGraph",
+				"title": "Flame Graph",
+				"category": "V"
+			},
+			{
+				"command": "v.profileReport",
+				"title": "Profile Report",
+				"category": "V"
 			}
 		],
 		"menus": {

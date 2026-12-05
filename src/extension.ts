@@ -11,6 +11,7 @@ import { VebRoutesProvider } from "./vebRoutes"
 import { TodoTreeProvider } from "./todoTree"
 import { VModCompletionProvider } from "./vmodCompletion"
 import { VModValidationProvider } from "./vmodValidation"
+import { DependencyQuickFixProvider } from "./dependencyQuickFix"
 import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
@@ -114,6 +115,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	vmodValidation.activate(context)
 	context.subscriptions.push(
 		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
+	)
+	context.subscriptions.push(
+		vscode.languages.registerCodeActionsProvider(
+			{ language: "v" },
+			new DependencyQuickFixProvider(),
+		),
 	)
 	context.subscriptions.push(
 		vscode.languages.registerDocumentSemanticTokensProvider(
@@ -265,6 +272,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		["v.repl", []],
 		["v.duplicateFunctions", ["vet"]],
 		["v.newProject", ["new"]],
+		["v.flameGraph", ["-profile"]],
+		["v.profileReport", ["-show-timings"]],
 	] as [string, string[]][]) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}
