@@ -459,6 +459,11 @@
 					"type": "string",
 					"default": "debug",
 					"description": "Selected build profile name."
+				},
+				"v.repo.contributorMode": {
+					"type": "boolean",
+					"default": false,
+					"description": "Enable V compiler contributor commands."
 				}
 			}
 		},
@@ -784,6 +789,21 @@
 			{
 				"command": "v.vself",
 				"title": "Rebuild Compiler",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.rebuild",
+				"title": "Rebuild Compiler",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.testCompiler",
+				"title": "Test Compiler",
+				"category": "V"
+			},
+			{
+				"command": "v.contributor.runFullSuite",
+				"title": "Run Full Suite",
 				"category": "V"
 			}
 		],

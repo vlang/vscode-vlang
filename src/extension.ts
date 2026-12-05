@@ -9,6 +9,7 @@ import { VSemanticTokensProvider, legend } from "./semanticTokens"
 import { EmbedHoverProvider } from "./embedHover"
 import { VebRoutesProvider } from "./vebRoutes"
 import { VModCompletionProvider } from "./vmodCompletion"
+import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
 import { registerStatusBar } from "./statusBar"
@@ -225,6 +226,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	// Register commands regardless of whether VLS is enabled
 	await registerCommands(context)
+	registerContributorCommands(context)
 	const shellOut = async (args: string[]) => {
 		const term = vscode.window.createTerminal("V")
 		term.show()
