@@ -31,7 +31,7 @@
 		"fmt": "prettier -w .",
 		"fmt:check": "prettier --check .",
 		"test": "npm run typecheck && npm run lint && npm run test:logic",
-		"build:test": "esbuild src/test/extension.test.ts src/test/testSkeleton.test.ts src/test/cInterop.test.ts src/test/mcp.test.ts src/test/agent.test.ts src/test/testDiscovery.test.ts src/test/testProcess.test.ts src/test/envStatus.test.ts src/test/debugCompile.test.ts src/test/playground.test.ts src/test/fillStruct.test.ts src/test/decodeStruct.test.ts src/test/convert.test.ts src/test/vpm.test.ts src/test/numberHover.test.ts src/test/docTables.test.ts src/test/importsCleanup.test.ts src/test/canonicalPath.test.ts src/test/codeActions.test.ts src/test/formatProvider.test.ts src/test/saveDocuments.test.ts src/test/folding.test.ts src/test/statusBar.test.ts src/test/testGutter.test.ts src/test/documentMemo.test.ts src/test/vCommand.test.ts src/test/selectExecutable.test.ts src/test/exec.test.ts src/test/lifecycle.test.ts src/test/serverRestart.test.ts src/test/toolInstallation.test.ts src/test/toolProvisioning.test.ts src/test/toolVersions.test.ts src/test/vlsSupport.test.ts src/test/testGeneration.test.ts src/test/vebTemplate.test.ts src/test/vlsMcpProbe.test.ts src/test/importCost.test.ts --bundle --alias:vscode=./src/test/fixtures/vscode.ts --platform=node --target=node24 --format=cjs --outdir=out/test",
+		"build:test": "esbuild src/test/extension.test.ts src/test/testSkeleton.test.ts src/test/cInterop.test.ts src/test/mcp.test.ts src/test/agent.test.ts src/test/testDiscovery.test.ts src/test/testProcess.test.ts src/test/envStatus.test.ts src/test/debugCompile.test.ts src/test/playground.test.ts src/test/fillStruct.test.ts src/test/decodeStruct.test.ts src/test/convert.test.ts src/test/vpm.test.ts src/test/diagnostics.merge.test.ts src/test/compiler.mirror.test.ts src/test/compiler.parse.test.ts src/test/numberHover.test.ts src/test/docTables.test.ts src/test/importsCleanup.test.ts src/test/canonicalPath.test.ts src/test/codeActions.test.ts src/test/formatProvider.test.ts src/test/saveDocuments.test.ts src/test/folding.test.ts src/test/statusBar.test.ts src/test/testGutter.test.ts src/test/documentMemo.test.ts src/test/vCommand.test.ts src/test/selectExecutable.test.ts src/test/exec.test.ts src/test/lifecycle.test.ts src/test/serverRestart.test.ts src/test/toolInstallation.test.ts src/test/toolProvisioning.test.ts src/test/toolVersions.test.ts src/test/vlsSupport.test.ts src/test/testGeneration.test.ts src/test/vebTemplate.test.ts src/test/vlsMcpProbe.test.ts src/test/importCost.test.ts --bundle --alias:vscode=./src/test/fixtures/vscode.ts --platform=node --target=node24 --format=cjs --outdir=out/test",
 		"test:logic": "npm run build:test && node --test out/test/*.test.js",
 		"coverage": "npm run build:test -- --sourcemap && node scripts/coverage.cjs",
 		"test:vscode": "npm run build && esbuild src/test/vscode.integration.ts --bundle --external:vscode --platform=node --target=node24 --format=cjs --outfile=out/test/vscode.integration.js && node scripts/test-vscode.cjs",
@@ -408,6 +408,52 @@
 					"default": "",
 					"scope": "resource",
 					"description": "Directory the V MCP server resolves relative paths against. Empty means each workspace folder. Set it when the V project root differs from the folder you opened."
+				},
+				"v.engine": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"vls",
+						"compiler"
+					],
+					"default": "auto",
+					"description": "Language engine: auto prefers VLS when healthy and falls back to the V compiler; vls is VLS-only; compiler is compiler-only."
+				},
+				"v.diagnostics.engine": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"vls",
+						"compiler"
+					],
+					"default": "auto",
+					"description": "Which engine owns the Problems panel."
+				},
+				"v.profiles": {
+					"type": "object",
+					"default": {
+						"debug": {
+							"flags": [
+								"-g"
+							]
+						},
+						"release": {
+							"flags": [
+								"-prod"
+							]
+						}
+					},
+					"description": "Named compiler-option profiles used by every Run/Build/Test/Watch command."
+				},
+				"v.debugger.adapter": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"dap",
+						"cppdbg"
+					],
+					"default": "auto",
+					"description": "Debugger adapter selection."
 				}
 			}
 		},
@@ -678,6 +724,21 @@
 			{
 				"command": "v.env.status",
 				"title": "Show Environment Status",
+				"category": "V"
+			},
+			{
+				"command": "v.doctor",
+				"title": "Doctor",
+				"category": "V"
+			},
+			{
+				"command": "v.selectBuildProfile",
+				"title": "Select Build Profile",
+				"category": "V"
+			},
+			{
+				"command": "v.engine.status",
+				"title": "Show Engine Status",
 				"category": "V"
 			}
 		],
