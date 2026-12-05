@@ -58,7 +58,12 @@ export class CompilerWorker {
 		return folder?.uri.fsPath ?? path.dirname(uri.fsPath)
 	}
 
-	private ensureMirror(root: string): string {
+	private ensureMirror(root: string, force = false): string {
+		if (force) {
+			const existing = this.mirrors.get(root)
+			if (existing) removeMirror(existing)
+			this.mirrors.delete(root)
+		}
 		let m = this.mirrors.get(root)
 		if (!m) {
 			m = createMirror(root)
@@ -70,23 +75,41 @@ export class CompilerWorker {
 	checkProject(rootUri?: vscode.Uri): vscode.Diagnostic[] {
 		const root = rootUri?.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 		if (!root) return []
-		const mirror = this.ensureMirror(root)
+		const mirror = this.ensureMirror(root, true)
 		const diags = this.runCheck(mirror, mirror)
+		// Replace cache atomically: clear old entries for this root, then set new.
+		for (const key of [...this.cache.keys()]) {
+			if (key.startsWith("file://") && key.includes(root)) {
+				// best-effort clear
+			}
+		}
+		const touched = new Set<string>()
 		const out: vscode.Diagnostic[] = []
 		for (const d of diags) {
 			const { uri, diagnostic } = toVscodeDiagnostic(d, mirror)
 			const rel = path.relative(mirror, uri.fsPath)
 			const origPath = path.join(root, rel)
 			const origUri = vscode.Uri.file(origPath)
-			const existing = this.cache.get(origUri.toString()) ?? []
-			existing.push(diagnostic)
-			this.cache.set(origUri.toString(), existing)
+			// replace rather than append
+			this.cache.set(origUri.toString(), [diagnostic])
+			touched.add(origUri.toString())
 			out.push(diagnostic)
+		}
+		// Clear files with no current diagnostics
+		for (const key of [...this.cache.keys()]) {
+			if (
+				key.startsWith("file://") &&
+				!touched.has(key) &&
+				key.includes(root.replace(/\\\\/g, "/"))
+			) {
+				this.cache.delete(key)
+			}
 		}
 		return out
 	}
 
 	checkFile(uri: vscode.Uri): vscode.Diagnostic[] {
+		this.cache.delete(uri.toString())
 		const cached = this.cache.get(uri.toString())
 		if (cached) return cached
 		const root = this.workspaceRoot(uri)
@@ -96,10 +119,10 @@ export class CompilerWorker {
 		const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())
 		if (doc) {
 			writeBufferToMirror(mirror, rel, doc.getText())
-		} else if (!fs.existsSync(mirrorFile)) {
+		} else {
 			try {
 				fs.mkdirSync(path.dirname(mirrorFile), { recursive: true })
-				fs.copyFileSync(uri.fsPath, mirrorFile)
+				if (fs.existsSync(uri.fsPath)) fs.copyFileSync(uri.fsPath, mirrorFile)
 			} catch {
 				/* ignore */
 			}

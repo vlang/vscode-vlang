@@ -27,6 +27,8 @@ import { requiresServerRestart } from "./serverRestart"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
+import { CompilerDiagnosticsController } from "./compilerDiagnostics"
+import { VlsHealthMonitor } from "./vlsHealth"
 import { runDoctor } from "./doctor"
 import { registerTestGutter } from "./testGutter"
 import { ToolManager } from "./toolManager"
@@ -37,6 +39,7 @@ import { ToolManager } from "./toolManager"
  * user has disabled it, and `undefined` is what says so.
  */
 let vlsManager: VlsManager | undefined
+const vlsHealthMonitor = new VlsHealthMonitor()
 
 /** The API other extensions can use to resolve the V compiler.
  *
@@ -77,12 +80,11 @@ async function startVls(taskManager: VTaskManager): Promise<boolean> {
 	const manager = new VlsManager(taskManager)
 	if (await manager.restart()) {
 		vlsManager = manager
+		vlsHealthMonitor.clearOverride()
 		return true
 	}
-	// A failed start is not fatal: non-LSP features still work. The manager has
-	// already reported the failure, and returning false keeps the first-open
-	// retry: the next V document tries again instead of leaving VLS stopped.
 	log("Failed to start VLS.")
+	vlsHealthMonitor.recordCrash(new Error("VLS failed to start"))
 	manager.dispose()
 	return false
 }
@@ -190,6 +192,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	const errorLens = new ErrorLensController()
 	context.subscriptions.push(errorLens)
+	const compilerDiagnostics = new CompilerDiagnosticsController(
+		undefined,
+		() => vlsHealthMonitor.isOverridden() || !(vlsManager?.isRunning() ?? false),
+	)
+	context.subscriptions.push(compilerDiagnostics)
+	compilerDiagnostics.activate(context)
 
 	const importCost = new ImportCostController()
 	context.subscriptions.push(importCost)
@@ -246,6 +254,22 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	] as [string, string[]][]) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.selectBuildProfile", async () => {
+			const { profileNames, setSelectedProfileName } = await import("./profiles")
+			const pick = await vscode.window.showQuickPick(profileNames(), {
+				placeHolder: "Select build profile",
+			})
+			if (pick) await setSelectedProfileName(pick)
+		}),
+	)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.engine.status", () => {
+			vscode.window.showInformationMessage(
+				`V engine: ${vscode.workspace.getConfiguration("v").get("engine")}`,
+			)
+		}),
+	)
 	context.subscriptions.push(
 		vscode.commands.registerCommand("v.doctor", async () => {
 			const result = runDoctor()
@@ -325,6 +349,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			if (!vlsManager) {
 				vlsManager = new VlsManager(taskManager)
 			}
+			vlsHealthMonitor.clearOverride()
 			await vlsManager.restart()
 		},
 		() => vlsManager?.isRunning() ?? false,

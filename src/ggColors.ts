@@ -47,10 +47,13 @@ export class GgColorProvider implements vscode.DocumentColorProvider {
 		return out
 	}
 	provideColorPresentations(color: vscode.Color): vscode.ColorPresentation[] {
-		return [
-			new vscode.ColorPresentation(
-				`gg.rgb(${Math.round(color.red * 255)}, ${Math.round(color.green * 255)}, ${Math.round(color.blue * 255)})`,
-			),
-		]
+		const r = Math.round(color.red * 255)
+		const g = Math.round(color.green * 255)
+		const b = Math.round(color.blue * 255)
+		const a = Math.round(color.alpha * 255)
+		if (a < 255) {
+			return [new vscode.ColorPresentation(`gg.rgba(${r}, ${g}, ${b}, ${a})`)]
+		}
+		return [new vscode.ColorPresentation(`gg.rgb(${r}, ${g}, ${b})`)]
 	}
 }

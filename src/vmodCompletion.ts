@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 
-const FIELDS = ["Module", "Description", "Version", "License", "Dependencies", "Name"]
+const FIELDS = ["name", "description", "version", "license", "dependencies"]
 
 export class VModCompletionProvider implements vscode.CompletionItemProvider {
 	provideCompletionItems(
