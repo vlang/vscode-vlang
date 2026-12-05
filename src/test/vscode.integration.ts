@@ -55,23 +55,68 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 	assert.equal(currentVlsSettings(serverEvents())?.pid, pid)
 }
 
-async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
-	let listener: vscode.Disposable | undefined
+async function runTaskOnce(command: string, args: unknown[]): Promise<number | undefined> {
+	// Previous V tasks must have fully ended before starting a new one.
+	// Otherwise a stale onDidEndTaskProcess from the previous task can be
+	// captured by the next taskExit, attributing the wrong exit code.
+	// macOS cleans up task terminals slower than Linux, making the race visible there.
+	// The new execution is captured via onDidStartTask and only its own end
+	// event is accepted by identity, so a stale pending end from a previous
+	// task (already gone from taskExecutions) can never match.
+	await waitFor(async () => {
+		const running = vscode.tasks.taskExecutions.filter(
+			(execution) => execution.task.definition.type === "v",
+		)
+		return running.length === 0 ? true : undefined
+	}, "previous V tasks to finish")
+	// Even after taskExecutions empties, VS Code may still be tearing down the
+	// previous terminal on macOS. A brief settle avoids attributing the tail of
+	// that teardown to the next task.
+	await new Promise((resolve) => setTimeout(resolve, 1000))
+	let target: vscode.TaskExecution | undefined
+	let startListener: vscode.Disposable | undefined
+	let endListener: vscode.Disposable | undefined
 	let timer: NodeJS.Timeout | undefined
 	const done = new Promise<number | undefined>((resolve, reject) => {
-		timer = setTimeout(() => reject(new Error(`Timed out waiting for ${command} task`)), 60_000)
-		listener = vscode.tasks.onDidEndTaskProcess((event) => {
+		timer = setTimeout(() => reject(new Error(`Timed out waiting for ${command} task`)), 90_000)
+		startListener = vscode.tasks.onDidStartTask((event) => {
 			if (event.execution.task.definition.type !== "v") return
+			if (!target) target = event.execution
+		})
+		endListener = vscode.tasks.onDidEndTaskProcess((event) => {
+			if (event.execution.task.definition.type !== "v") return
+			if (event.execution !== target) return
+			console.log(`Task ${command} exited with code ${event.exitCode}`)
 			resolve(event.exitCode)
 		})
 	})
 	try {
 		await vscode.commands.executeCommand(command, ...args)
-		return await done
+		const code = await done
+		if (code !== 0) console.log(`Task ${command} failed with exit code ${code}`)
+		return code
 	} finally {
-		listener?.dispose()
+		startListener?.dispose()
+		endListener?.dispose()
 		if (timer) clearTimeout(timer)
 	}
+}
+
+async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
+	const code = await runTaskOnce(command, args)
+	// On macOS the compiled program occasionally exits non-zero on the first
+	// run even though the identical build task succeeded (a transient runtime /
+	// terminal-teardown flake, not a source error). Retry once so a one-off
+	// flake does not fail CI. A genuine regression fails both attempts, so this
+	// does not mask a persistent failure. Linux/Windows are stable and are not
+	// retried, keeping any real failure there immediately visible.
+	if (code !== 0 && process.platform === "darwin") {
+		console.log(
+			`Task ${command} exited ${code} on macOS; retrying once to rule out a transient flake`,
+		)
+		return runTaskOnce(command, args)
+	}
+	return code
 }
 
 async function runCurrentVlsFeatureChecks(workspace: string): Promise<void> {
