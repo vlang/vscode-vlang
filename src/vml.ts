@@ -858,12 +858,7 @@ function parseBody(
 	const rules: VmlStyleRule[] = []
 	const children: VmlNode[] = []
 	let index = 0
-	let pbi = 0
 	while (index < body.length) {
-		pbi++
-		if (pbi > 1000) {
-			break
-		}
 		while (index < body.length && /\s/.test(body[index] ?? "")) {
 			index++
 		}
@@ -926,7 +921,35 @@ function parseBody(
 		const newline = body.indexOf("\n", index)
 		const lineEnd = newline === -1 ? body.length : newline
 		const rawLine = body.slice(index, lineEnd)
-		const braceInLine = rawLine.indexOf("{")
+		// Find the first `{` that is not inside a quoted property value:
+		// a brace inside `"..."`/`'...'` (e.g. an interpolation in a
+		// label's text) is not a child-block boundary.
+		let braceInLine = -1
+		let inSingle = false
+		let inDouble = false
+		for (let i = 0; i < rawLine.length; i++) {
+			const ch = rawLine[i]
+			if (inDouble) {
+				if (ch === "\\") {
+					i++
+				} else if (ch === '"') {
+					inDouble = false
+				}
+			} else if (inSingle) {
+				if (ch === "\\") {
+					i++
+				} else if (ch === "'") {
+					inSingle = false
+				}
+			} else if (ch === '"') {
+				inDouble = true
+			} else if (ch === "'") {
+				inSingle = true
+			} else if (ch === "{") {
+				braceInLine = i
+				break
+			}
+		}
 		// Compact syntax may place a child block after props on one line,
 		// e.g. `x: 30 y: 40 Label { id: child }`. Consume only the props
 		// before the brace here and leave the block for the next iteration.
@@ -1139,12 +1162,7 @@ export function parseVml(text: string): VmlNode[] {
 	const globals: VmlStyleRule[] = []
 	const globalVars: Record<string, string> = {}
 	let index = 0
-	let iter = 0
 	while (index < clean.length) {
-		iter++
-		if (iter > 1000) {
-			break
-		}
 		while (index < clean.length && /\s/.test(clean[index] ?? "")) {
 			index++
 		}
