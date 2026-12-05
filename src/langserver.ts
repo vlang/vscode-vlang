@@ -107,6 +107,7 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 
 /** Owns the client and serializes starts, configuration changes and shutdown. */
 export class VlsManager implements vscode.Disposable {
+	private onCrash: ((reason: string) => void) | undefined
 	private client: LanguageClient | undefined
 	private clientDisposables: vscode.Disposable[] = []
 	private pending: Promise<void> = Promise.resolve()
@@ -122,7 +123,11 @@ export class VlsManager implements vscode.Disposable {
 	private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9)
 	private readonly subscriptions: vscode.Disposable[]
 
-	constructor(private readonly tasks: VTaskManager) {
+	constructor(
+		private readonly tasks: VTaskManager,
+		onCrash?: (reason: string) => void,
+	) {
+		this.onCrash = onCrash
 		this.status.name = "V Language Server"
 		this.status.command = "v.vls.openOutput"
 		this.subscriptions = [
@@ -204,6 +209,11 @@ export class VlsManager implements vscode.Disposable {
 					const now = Date.now()
 					this.crashTimes = this.crashTimes.filter((time) => now - time < 180_000)
 					if (this.crashTimes.length >= 5) {
+						try {
+							this.onCrash?.("VLS repeatedly crashed")
+						} catch {
+							/* ignore */
+						}
 						throw new Error(
 							"The server repeatedly crashed. Check the output, then run V: Restart VLS.",
 						)
@@ -441,6 +451,11 @@ export class VlsManager implements vscode.Disposable {
 	}
 
 	private scheduleRecovery(failedClient: LanguageClient, reason: string): void {
+		try {
+			this.onCrash?.(`VLS disconnected: ${reason}`)
+		} catch {
+			/* ignore */
+		}
 		if (this.disposed || this.client !== failedClient || this.recoveryTimer) return
 		vlsOutputChannel.warn(`VLS disconnected: ${reason}. Scheduling recovery.`)
 		// Let languageclient finish clearing the failed transport before disposing it.

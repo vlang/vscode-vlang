@@ -35,6 +35,18 @@ import {
 import { resolvedCommand } from "./vCommand"
 import { vCommandForProgram } from "./vExecutable"
 import { processLaunchCommand } from "./processExecution"
+import { applyProfileFlags } from "./profiles"
+
+/** Resolve the effective debug adapter setting, supporting both keys. */
+export function effectiveDebugAdapter(): string {
+	const cfg = vscode.workspace.getConfiguration("v")
+	const legacy = cfg.get<string>("debug.adapter", "auto")
+	if (legacy && legacy !== "auto") return legacy
+	const alias = cfg.get<string>("debugger.adapter", "auto")
+	if (alias === "cppdbg") return "cppdbg"
+	if (alias === "dap") return "auto"
+	return legacy ?? "auto"
+}
 
 const execFile = promisify(_execFile)
 
@@ -76,7 +88,11 @@ async function compileForDebug(
 	const binary = debugBinaryPath(program)
 	// The configured compiler may be a `.bat`/`.cmd` launcher, which Node
 	// cannot spawn directly on Windows; the launch goes through `cmd.exe`.
-	const launch = processLaunchCommand(vCommand, debugCompileArgs(program, binary))
+	// Build-profile flags (e.g. -g/-prod) apply to debug builds too, so the
+	// debug compile matches Run/Build tasks using the same profile.
+	const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(program))
+	const profiled = applyProfileFlags(debugCompileArgs(program, binary), undefined, folder?.uri)
+	const launch = processLaunchCommand(vCommand, profiled)
 	await execFile(launch.command, launch.args, {
 		cwd,
 		timeout: compileTimeoutMs,
@@ -115,7 +131,7 @@ async function selectAdapter(
 	workspaceFolder?: string,
 	options?: { pipeTransport?: boolean; remote?: boolean },
 ): Promise<AdapterSelection | undefined> {
-	const configured = vscode.workspace.getConfiguration("v").get<string>("debug.adapter", "auto")
+	const configured = effectiveDebugAdapter()
 	const hasCppdbg = !!vscode.extensions.getExtension(cppdbgExtensionId)
 	if (options?.pipeTransport) {
 		// A remote pipe is unprobable: the remote `debuggerPath` is never

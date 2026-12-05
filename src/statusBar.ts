@@ -104,6 +104,29 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 	}
 	refreshHealth()
 	context.subscriptions.push(health)
+
+	// Build-profile picker: shows selected profile, click to change.
+	const profile = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 8)
+	profile.name = "V profile"
+	const refreshProfile = () => {
+		const name = vscode.workspace.getConfiguration("v").get<string>("buildProfile", "debug")
+		profile.text = `$(gear) V: ${name}`
+		profile.tooltip = "Select V build profile"
+		profile.command = "v.selectBuildProfile"
+		profile.show()
+	}
+	refreshProfile()
+	context.subscriptions.push(
+		profile,
+		vscode.workspace.onDidChangeConfiguration((event) => {
+			if (
+				event.affectsConfiguration("v.buildProfile") ||
+				event.affectsConfiguration("v.profiles")
+			) {
+				refreshProfile()
+			}
+		}),
+	)
 }
 
 /** Whether the configured tool resolves, read the way the task path reads it.

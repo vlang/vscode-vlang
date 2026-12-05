@@ -195,7 +195,7 @@ function createVTask(
 ): vscode.Task {
 	const folder = workspaceFolderForScope(target.scope)
 	const command = resolvedVCommand(folder) || configuredVCommand(folder)
-	const profiledArgs = applyProfileFlags(args)
+	const profiledArgs = applyProfileFlags(args, undefined, folder?.uri)
 	const definition: VTaskDefinition = {
 		type: "v",
 		action,
