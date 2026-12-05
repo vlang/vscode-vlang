@@ -21,6 +21,7 @@ import { requiresServerRestart } from "./serverRestart"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
+import { runDoctor } from "./doctor"
 import { registerTestGutter } from "./testGutter"
 import { ToolManager } from "./toolManager"
 
@@ -197,6 +198,18 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
 	// Register commands regardless of whether VLS is enabled
 	await registerCommands(context)
+	context.subscriptions.push(
+		vscode.commands.registerCommand("v.doctor", async () => {
+			const result = runDoctor()
+			const panel = vscode.window.createWebviewPanel(
+				"vDoctor",
+				"V Doctor",
+				vscode.ViewColumn.One,
+				{},
+			)
+			panel.webview.html = `<pre>${result.markdown.replace(/</g, "&lt;")}</pre>`
+		}),
+	)
 
 	// Only start the language server if the user enabled it in settings.
 	// VlsManager owns the client: it version-gates the server, serializes starts
