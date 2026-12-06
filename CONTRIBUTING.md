@@ -151,6 +151,21 @@ the change; the body says why when the diff does not show it.
 Run `npm test`, `npm run fmt:check`, `npm run lint:md`, `npm run test:grammar`
 and `npm run build` before asking for review.
 
+## Publishing a release
+
+Set the release version in `package.json` and `package-lock.json`, then push a
+matching `X.Y.Z` or `vX.Y.Z` tag on the release commit. The Release workflow
+runs the tests, attaches the VSIX to the GitHub release, and publishes that
+same VSIX to the VS Code Marketplace. You can run the workflow manually on a
+branch to check packaging.
+
+Before the first tag push, create a [Trusted Publishing policy] under the
+`vlanguage` publisher in the Visual Studio Marketplace. Set the repository
+owner to `vlang`, the repository to `vscode-vlang`, and the workflow to
+`release.yml`. Leave Environment empty.
+
+[Trusted Publishing policy]: https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing
+
 ## Debugging the extension
 
 Press `F5` in VS Code with this folder open. The launch configuration in
