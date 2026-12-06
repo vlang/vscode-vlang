@@ -54,6 +54,24 @@ async function listVFiles(root: string): Promise<string[]> {
 	return out
 }
 
+/** Parse one `v where` result line (`<file>:<line>: <decl>`) into a file/line pair. */
+export function parseVWhere(
+	output: string,
+	cwd: string,
+): { file: string; line: number } | undefined {
+	for (const raw of output.split(/\r?\n/)) {
+		const line = raw.trim()
+		if (!line) continue
+		const m = /^(.+?):(\d+):/.exec(line)
+		if (m?.[1] && m?.[2]) {
+			const file = path.isAbsolute(m[1]) ? m[1] : path.join(cwd, m[1])
+			const lineNo = Number(m[2])
+			if (Number.isInteger(lineNo) && lineNo > 0) return { file, line: lineNo }
+		}
+	}
+	return undefined
+}
+
 export class CompilerWorker {
 	private mirrors = new Map<string, string>()
 	private cache = new Map<string, vscode.Diagnostic[]>()
@@ -75,25 +93,6 @@ export class CompilerWorker {
 		} else {
 			this.cache.clear()
 			this.rootKeys.clear()
-		}
-	}
-
-	private runCheck(target: string, cwd: string): VCompilerDiagnostic[] {
-		const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
-		const cmd = resolvedCommand(setting, cwd) ?? "v"
-		const launch = processLaunchCommand(cmd, ["-check", "-json-errors", target])
-		try {
-			const res = cp.spawnSync(launch.command, launch.args, {
-				cwd,
-				encoding: "utf8",
-				timeout: 120000,
-				windowsHide: true,
-			})
-			const stdout = res.stdout ?? ""
-			const stderr = res.stderr ?? ""
-			return parseJsonErrors(`${stdout}\n${stderr}`, cwd)
-		} catch {
-			return []
 		}
 	}
 
@@ -162,11 +161,21 @@ export class CompilerWorker {
 	}
 
 	checkProject(rootUri?: vscode.Uri): vscode.Diagnostic[] {
+		// Non-blocking: serve the cache and refresh in the background. The live
+		// diagnostics path uses checkProjectAsync; no compiler invocation here
+		// may block the extension host.
 		const root = rootUri?.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 		if (!root) return []
-		const mirror = this.ensureMirror(root, true)
-		const diags = this.runCheck(mirror, mirror)
-		return this.applyProjectDiags(root, mirror, diags)
+		const prev = this.rootKeys.get(root)
+		const out: vscode.Diagnostic[] = []
+		if (prev) {
+			for (const key of prev) {
+				const arr = this.cache.get(key)
+				if (arr) out.push(...arr)
+			}
+		}
+		void this.checkProjectAsync(rootUri).catch(() => undefined)
+		return out
 	}
 
 	async checkProjectAsync(rootUri?: vscode.Uri): Promise<vscode.Diagnostic[]> {
@@ -208,35 +217,12 @@ export class CompilerWorker {
 	}
 
 	checkFile(uri: vscode.Uri): vscode.Diagnostic[] {
-		this.cache.delete(uri.toString())
-		const root = this.workspaceRoot(uri)
-		const mirror = this.ensureMirror(root)
-		const rel = path.relative(root, uri.fsPath)
-		if (rel.startsWith("..")) {
-			const diags = this.runCheck(uri.fsPath, root)
-			const fileDiags = diags
-				.map((d) => toVscodeDiagnostic(d, root))
-				.filter((r) => r.uri.toString() === uri.toString())
-				.map((r) => r.diagnostic)
-			this.cache.set(uri.toString(), fileDiags)
-			return fileDiags
-		}
-		const alive = this.syncMirrorFile(root, mirror, rel, uri)
-		if (!alive) {
-			this.cache.delete(uri.toString())
-			return []
-		}
-		const mirrorFile = path.join(mirror, rel)
-		const diags = this.runCheck(mirrorFile, mirror)
-		const fileDiags: vscode.Diagnostic[] = []
-		for (const d of diags) {
-			const { uri: dUri, diagnostic } = toVscodeDiagnostic(d, mirror)
-			const rel2 = path.relative(mirror, dUri.fsPath)
-			const origPath = path.join(root, rel2)
-			if (origPath === uri.fsPath) fileDiags.push(diagnostic)
-		}
-		this.cache.set(uri.toString(), fileDiags)
-		return fileDiags
+		// Non-blocking: serve the cache and refresh in the background. The live
+		// diagnostics path uses checkFileAsync; no compiler invocation here may
+		// block the extension host.
+		const cached = this.cache.get(uri.toString())
+		void this.checkFileAsync(uri).catch(() => undefined)
+		return cached ? [...cached] : []
 	}
 
 	async checkFileAsync(uri: vscode.Uri): Promise<vscode.Diagnostic[]> {
@@ -287,6 +273,52 @@ export class CompilerWorker {
 	getDefinition(uri: vscode.Uri, position: vscode.Position): vscode.Location | null {
 		const word = this.findWord(uri, position)
 		if (!word) return null
+		return this.textSearchDefinition(uri, word)
+	}
+
+	/** Ask the compiler (`v where`) for a symbol, scoped to the workspace. */
+	private async whereDefinition(word: string, root: string): Promise<vscode.Location | null> {
+		if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(word)) return null
+		const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
+		const cmd = resolvedCommand(setting, root)
+		if (!cmd) return null
+		const launch = processLaunchCommand(cmd, ["where", word, "-dir", root])
+		try {
+			const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
+				cwd: root,
+				timeout: 30000,
+				windowsHide: true,
+			} as never)
+			const hit = parseVWhere(`${stdout ?? ""}\n${stderr ?? ""}`, root)
+			if (!hit) return null
+			let endCol = 0
+			try {
+				const text = fs.readFileSync(hit.file, "utf8")
+				endCol = (text.split(/\r?\n/)[hit.line - 1] ?? "").length
+			} catch {
+				/* ignore */
+			}
+			return new vscode.Location(
+				vscode.Uri.file(hit.file),
+				new vscode.Range(hit.line - 1, 0, hit.line - 1, endCol),
+			)
+		} catch {
+			return null
+		}
+	}
+
+	/** Compiler-oracle definition: `v where` first, text search as fallback. */
+	async getDefinitionAsync(
+		uri: vscode.Uri,
+		position: vscode.Position,
+	): Promise<vscode.Location | null> {
+		const word = this.findWord(uri, position)
+		if (!word) return null
+		const root = this.workspaceRoot(uri)
+		return (await this.whereDefinition(word, root)) ?? this.textSearchDefinition(uri, word)
+	}
+
+	private textSearchDefinition(uri: vscode.Uri, word: string): vscode.Location | null {
 		const root = this.workspaceRoot(uri)
 		const files = this.vFilesSync(root)
 		const pat = this.declPattern(word)

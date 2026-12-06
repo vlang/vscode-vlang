@@ -3,8 +3,8 @@ import { describe, it, beforeEach } from "node:test"
 import { dedupeDiagnostics } from "../diagnosticsMerge"
 import { applyProfileFlags, resolveProfile } from "../profiles"
 import { VlsHealthMonitor } from "../vlsHealth"
-import { runDoctor } from "../doctor"
-import { CompilerWorker } from "../compiler/worker"
+import { runDoctor, runDoctorAsync } from "../doctor"
+import { CompilerWorker, parseVWhere } from "../compiler/worker"
 import { resetVscode, setSetting, Uri } from "./fixtures/vscode"
 import * as vscode from "vscode"
 import { workspace } from "./fixtures/vscode"
@@ -62,6 +62,30 @@ describe("doctor integration", () => {
 		assert.ok(r.markdown.includes("## V compiler"))
 		assert.ok(r.markdown.includes("## Debugger"))
 		assert.ok(["green", "yellow", "red"].includes(r.status))
+	})
+	it("async report matches sync shape", async () => {
+		const r = await runDoctorAsync()
+		assert.ok(r.markdown.includes("# V Doctor Report"))
+		assert.ok(["green", "yellow", "red"].includes(r.status))
+	})
+})
+
+describe("v where oracle", () => {
+	it("parses scoped result lines", () => {
+		const r = parseVWhere(".\\main.v:3: fn greet(name string) string\n", "C:/proj")
+		assert.equal(r?.line, 3)
+		assert.ok(r?.file.endsWith("main.v"))
+	})
+	it("returns undefined for empty output", () => {
+		assert.equal(parseVWhere("\n", "C:/proj"), undefined)
+	})
+	it("async definition falls back to null without documents", async () => {
+		resetVscode()
+		const w = new CompilerWorker()
+		const uri = Uri.file("/tmp/x.v") as unknown as vscode.Uri
+		const pos = { line: 0, character: 0 } as unknown as vscode.Position
+		assert.equal(await w.getDefinitionAsync(uri, pos), null)
+		w.dispose()
 	})
 })
 

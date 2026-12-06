@@ -71,16 +71,9 @@ export class CompilerDiagnosticsController {
 	}
 
 	checkNow(uri: vscode.Uri): void {
-		if (!this.shouldRun()) return
-		try {
-			const diags = this.worker.checkFile(uri)
-			this.collection.set(
-				uri,
-				dedupeDiagnostics(diags.map((d) => ({ diagnostic: d, source: "v" as const }))),
-			)
-		} catch {
-			// ignore
-		}
+		// Non-blocking: delegate to the async path so no compiler invocation
+		// ever runs on the extension host thread.
+		void this.checkNowAsync(uri)
 	}
 
 	async checkNowAsync(uri: vscode.Uri): Promise<void> {
@@ -105,10 +98,7 @@ export class CompilerDiagnosticsController {
 	}
 
 	checkProject(rootUri?: vscode.Uri): void {
-		this.worker.checkProject(rootUri)
-		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId === "v") this.checkNow(doc.uri)
-		}
+		void this.checkProjectAsync(rootUri)
 	}
 
 	clear(): void {

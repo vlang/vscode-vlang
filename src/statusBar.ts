@@ -1,7 +1,7 @@
 import * as vscode from "vscode"
 import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
-import { runDoctor } from "./doctor"
+import { runDoctorAsync } from "./doctor"
 
 /** What the status bar item reports.
  *
@@ -80,12 +80,16 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 		}),
 	)
 
-	// Health indicator driven by Doctor.
+	// Health indicator driven by Doctor (async: never blocks the extension host).
 	const health = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9)
 	health.name = "V health"
-	const refreshHealth = () => {
+	health.text = "$(loading~spin) V health"
+	health.tooltip = "Checking toolchain…"
+	health.command = "v.doctor"
+	health.show()
+	const refreshHealth = async () => {
 		try {
-			const result = runDoctor()
+			const result = await runDoctorAsync()
 			const icon =
 				result.status === "green"
 					? "$(pass)"
@@ -102,7 +106,7 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 			health.show()
 		}
 	}
-	refreshHealth()
+	void refreshHealth()
 	context.subscriptions.push(health)
 
 	// Build-profile picker: shows selected profile, click to change.

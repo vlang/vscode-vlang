@@ -281,6 +281,26 @@ export const window = {
 }
 export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 }
 
+export const CompletionItemKind = {
+	Text: 0,
+	Field: 4,
+	Module: 8,
+	Keyword: 13,
+}
+
+export const CompletionItem = class {
+	label: unknown
+	kind: number | undefined
+	insertText: unknown
+	detail: string | undefined
+	constructor(label: unknown, kind?: number) {
+		this.label = label
+		this.kind = kind
+		this.insertText = undefined
+		this.detail = undefined
+	}
+}
+
 export const Diagnostic = class {
 	severity: number
 	message: string

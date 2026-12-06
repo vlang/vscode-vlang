@@ -36,7 +36,7 @@ import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
 import { CompilerDiagnosticsController } from "./compilerDiagnostics"
 import { VlsHealthMonitor } from "./vlsHealth"
-import { runDoctor } from "./doctor"
+import { runDoctorAsync } from "./doctor"
 import { registerTestGutter } from "./testGutter"
 import { ToolManager } from "./toolManager"
 
@@ -139,7 +139,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			{ language: "v" },
 			{
 				provideDefinition: (doc, pos) =>
-					compilerActive() ? getCompilerWorker().getDefinition(doc.uri, pos) : undefined,
+					compilerActive()
+						? getCompilerWorker().getDefinitionAsync(doc.uri, pos)
+						: undefined,
 			},
 		),
 		vscode.languages.registerReferenceProvider(
@@ -384,7 +386,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	)
 	context.subscriptions.push(
 		vscode.commands.registerCommand("v.doctor", async () => {
-			const result = runDoctor()
+			const result = await runDoctorAsync()
 			const panel = vscode.window.createWebviewPanel(
 				"vDoctor",
 				"V Doctor",
