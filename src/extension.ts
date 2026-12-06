@@ -8,6 +8,7 @@ import { GgColorProvider } from "./ggColors"
 import { VSemanticTokensProvider, legend } from "./semanticTokens"
 import { EmbedHoverProvider } from "./embedHover"
 import { VebRoutesProvider } from "./vebRoutes"
+import { VProjectProvider } from "./projectView"
 import { TodoTreeProvider } from "./todoTree"
 import { VModCompletionProvider } from "./vmodCompletion"
 import { VModValidationProvider } from "./vmodValidation"
@@ -116,6 +117,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	context.subscriptions.push(
 		vscode.window.registerTreeDataProvider("v.vebRoutes", new VebRoutesProvider()),
 	)
+	const projectProvider = new VProjectProvider()
+	context.subscriptions.push(vscode.window.registerTreeDataProvider("v.project", projectProvider))
 	context.subscriptions.push(
 		vscode.window.registerTreeDataProvider("v.todos", new TodoTreeProvider()),
 	)
@@ -313,19 +316,40 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		)
 	}
 	for (const [cmd, args] of [
-		["v.vpm.install", ["install"]],
-		["v.vpm.update", ["update"]],
-		["v.vpm.remove", ["remove"]],
 		["v.vpm.outdated", ["outdated"]],
 		["v.vpm.upgradeAll", ["upgrade"]],
-		["v.vpm.why", ["why"]],
 		["v.watch", ["watch", "run"]],
 		["v.vself", ["self"]],
-		["v.where", ["where"]],
 		["v.repl", ["repl"]],
 		["v.newProject", ["new"]],
 	] as [string, string[]][]) {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
+	}
+	const promptModule = async (
+		cmd: string,
+		verb: string,
+		placeHolder: string,
+		preset?: string,
+	): Promise<void> => {
+		const name = await vscode.window.showInputBox({
+			placeHolder,
+			prompt: `Module to ${verb} (v ${cmd})`,
+			value: preset ?? "",
+		})
+		if (!name) return
+		await shellOut([cmd, name.trim()])
+	}
+	for (const [cmd, verb, placeHolder] of [
+		["v.vpm.install", "install", "author.module or module"],
+		["v.vpm.update", "update", "installed module"],
+		["v.vpm.remove", "remove", "installed module"],
+		["v.vpm.why", "explain", "module name"],
+	] as [string, string, string][]) {
+		context.subscriptions.push(
+			vscode.commands.registerCommand(cmd, (preset?: string) =>
+				promptModule(cmd.replace("v.vpm.", ""), verb, placeHolder, preset),
+			),
+		)
 	}
 	context.subscriptions.push(
 		vscode.commands.registerCommand("v.where", async () => {

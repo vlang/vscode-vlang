@@ -23,16 +23,16 @@ const COMMANDS: [string, string[]][] = [
 	["v.contributor.rebuild", ["self"]],
 	["v.contributor.testCompiler", ["test-self"]],
 	["v.contributor.runFullSuite", ["test-all"]],
-	["v.contributor.cleanCode", ["fmt", "-check"]],
-	["v.contributor.formatCheck", ["fmt", "-check"]],
-	["v.contributor.markdownCheck", ["check-md"]],
+	["v.contributor.cleanCode", ["test-cleancode"]],
+	["v.contributor.formatCheck", ["test-fmt"]],
+	["v.contributor.markdownCheck", ["check-md", "."]],
 	["v.contributor.vetVlib", ["vet", "vlib"]],
-	["v.contributor.missingDocs", ["missdoc"]],
+	["v.contributor.missingDocs", ["missdoc", "."]],
 	["v.contributor.fetchUpstream", []],
 	["v.contributor.installFmtHook", ["git-fmt-hook", "install"]],
 	["v.contributor.removeFmtHook", ["git-fmt-hook", "remove"]],
-	["v.contributor.buildTools", ["build-tools"]],
-	["v.contributor.buildExamples", ["build-examples"]],
+	["v.contributor.buildTools", ["should-compile-all", "cmd/tools"]],
+	["v.contributor.buildExamples", ["should-compile-all", "examples"]],
 ]
 
 export function registerContributorCommands(context: vscode.ExtensionContext): void {
@@ -41,7 +41,9 @@ export function registerContributorCommands(context: vscode.ExtensionContext): v
 		const term = vscode.window.createTerminal("V Contributor")
 		term.show()
 		if (args.length === 0) {
-			term.sendText("git fetch upstream")
+			term.sendText(
+				"git fetch upstream || echo \"No 'upstream' remote - add one with: git remote add upstream https://github.com/vlang/v.git\"",
+			)
 		} else {
 			term.sendText(["v", ...args].join(" "))
 		}
