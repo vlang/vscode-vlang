@@ -326,6 +326,24 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		context.subscriptions.push(vscode.commands.registerCommand(cmd, () => shellOut(args)))
 	}
 	context.subscriptions.push(
+		vscode.commands.registerCommand("v.where", async () => {
+			const input = await vscode.window.showInputBox({
+				placeHolder: "fn main, struct User, method Repo.save, ...",
+				prompt: "Symbol to locate (v where)",
+			})
+			if (!input) return
+			const term = vscode.window.createTerminal("V")
+			term.show()
+			term.sendText(
+				[
+					vscode.workspace.getConfiguration("v").get("executablePath", "v"),
+					"where",
+					...input.split(/\s+/),
+				].join(" "),
+			)
+		}),
+	)
+	context.subscriptions.push(
 		vscode.commands.registerCommand("v.profile", () => shellOut(["-profile", "run", "."])),
 		vscode.commands.registerCommand("v.showTimings", () =>
 			shellOut(["-show-timings", "run", "."]),
