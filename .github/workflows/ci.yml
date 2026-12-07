@@ -112,7 +112,9 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         server: [fixture, real]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A cold macOS runner builds V (and, for the real server, VLS) from
+    # source; that alone can take longer than 20 minutes.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
