@@ -16,6 +16,7 @@ import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
 import type { ToolName } from "./toolInstallation"
 import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
+import type { VlsNavigationClient } from "./vlsNavigation"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
 	return migratedSetting(
@@ -412,6 +413,14 @@ export class VlsManager implements vscode.Disposable {
 	 */
 	isRunning(): boolean {
 		return this.client?.state === State.Running
+	}
+
+	/** The running client, for commands VLS expects the editor to resolve. */
+	clientForNavigation(): VlsNavigationClient | undefined {
+		if (!this.isRunning() || !this.client) {
+			return undefined
+		}
+		return this.client
 	}
 
 	/** Ask VLS to generate tests for the active file from a coverage run. */

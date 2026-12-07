@@ -6,6 +6,7 @@ import { registerDebugger } from "./debugger"
 import { registerFolding } from "./folding"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
+import { registerVlsNavigationCommands } from "vlsNavigation"
 import { registerStatusBar } from "./statusBar"
 import { registerSelectExecutable } from "./selectExecutable"
 import { log, outputChannel, vlsOutputChannel } from "logger"
@@ -253,6 +254,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	} else {
 		log("VLS is disabled in settings.")
 	}
+
+	registerVlsNavigationCommands(context, () => vlsManager?.clientForNavigation())
 
 	registerVlsCommands(
 		context,
