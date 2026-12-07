@@ -1,12 +1,12 @@
-import type { ExtensionContext, Location } from "vscode"
+import type { Location } from "vscode"
 import * as assert from "assert"
 import { describe, it } from "node:test"
 import {
-	registerVlsNavigationCommands,
-	showVlsNavigation,
-	vlsNavigationCommands,
+	handleVlsNavigationCommand,
+	isVlsNavigationCommand,
 	type LspLocation,
-	type VlsNavigationClient,
+	type LocationConverter,
+	vlsNavigationCommands,
 } from "../vlsNavigation"
 import { Position, resetVscode, state, Uri } from "./fixtures/vscode"
 
@@ -18,56 +18,43 @@ const location: LspLocation = {
 	},
 }
 
-function fakeClient(requests: unknown[]): VlsNavigationClient {
-	return {
-		async sendRequest<T>(method: string, params: unknown): Promise<T> {
-			requests.push({ method, params })
-			return [location] as T
-		},
-		protocol2CodeConverter: {
-			asLocation(value: LspLocation): Location {
-				return { uri: Uri.parse(value.uri), range: undefined } as unknown as Location
-			},
-		},
-	}
-}
-
-function registerClient(getClient: () => VlsNavigationClient | undefined): void {
-	const context = { subscriptions: [] } as unknown as ExtensionContext
-	registerVlsNavigationCommands(context, getClient)
-	assert.equal(state.commands.size, vlsNavigationCommands.length)
+const converter: LocationConverter = {
+	asLocation(value: LspLocation): Location {
+		return { uri: Uri.parse(value.uri), range: undefined } as unknown as Location
+	},
 }
 
 describe("VLS navigation lenses", () => {
-	it("registers every command VLS documents", () => {
-		resetVscode()
-		registerClient(() => undefined)
+	it("recognises every command VLS advertises", () => {
 		for (const command of vlsNavigationCommands) {
-			assert.ok(state.commands.has(command), command)
+			assert.ok(isVlsNavigationCommand(command), command)
 		}
+		assert.ok(!isVlsNavigationCommand("vls.runFile"))
+		assert.ok(!isVlsNavigationCommand("vls.generateTest"))
 	})
 
-	it("sends the lens request and opens the references picker", async () => {
+	it("opens the references picker with the locations VLS returns", async () => {
 		resetVscode()
 		const shown: unknown[][] = []
 		state.commands.set("editor.action.showReferences", (...args: unknown[]) => {
 			shown.push(args)
 			return undefined
 		})
-		const requests: unknown[] = []
-		registerClient(() => fakeClient(requests))
+		const forwarded: unknown[][] = []
+		const next = async (_name: string, args: unknown[]): Promise<unknown> => {
+			forwarded.push(args)
+			return [location]
+		}
 
-		await state.commands.get("vls.showReferences")!("file:///project/main.v", "12", "3")
+		const result = await handleVlsNavigationCommand(
+			"vls.showReferences",
+			["file:///project/main.v", "12", "3"],
+			next,
+			converter,
+		)
 
-		assert.deepStrictEqual(requests, [
-			{
-				method: "workspace/executeCommand",
-				params: {
-					command: "vls.showReferences",
-					arguments: ["file:///project/main.v", "12", "3"],
-				},
-			},
-		])
+		assert.equal(result, undefined)
+		assert.deepStrictEqual(forwarded, [["file:///project/main.v", "12", "3"]])
 		assert.equal(shown.length, 1)
 		const first = shown[0]!
 		assert.deepStrictEqual(first[1], new Position(12, 3))
@@ -75,71 +62,74 @@ describe("VLS navigation lenses", () => {
 		assert.equal(state.errors.length, 0)
 	})
 
-	it("handles implementations and hierarchy lenses through the same path", async () => {
+	it("handles every navigation command through the same path", async () => {
 		resetVscode()
 		const shown: unknown[][] = []
 		state.commands.set("editor.action.showReferences", (...args: unknown[]) => {
 			shown.push(args)
 			return undefined
 		})
-		const requests: unknown[] = []
-		registerClient(() => fakeClient(requests))
+		const next = async (): Promise<unknown> => [location]
 
-		for (const command of vlsNavigationCommands.slice(1)) {
-			await state.commands.get(command)!("file:///project/main.v", "0", "1")
+		for (const command of vlsNavigationCommands) {
+			await handleVlsNavigationCommand(
+				command,
+				["file:///project/main.v", "0", "1"],
+				next,
+				converter,
+			)
 		}
 
-		assert.equal(shown.length, vlsNavigationCommands.length - 1)
-		assert.deepStrictEqual(
-			requests.map((request) => (request as { params: { command: string } }).params.command),
-			vlsNavigationCommands.slice(1),
+		assert.equal(shown.length, vlsNavigationCommands.length)
+	})
+
+	it("forwards non-navigation commands without a picker", async () => {
+		resetVscode()
+		const forwarded: string[] = []
+		const next = async (name: string): Promise<unknown> => {
+			forwarded.push(name)
+			return null
+		}
+
+		const result = await handleVlsNavigationCommand(
+			"vls.generateTest",
+			["file:///project/main.v"],
+			next,
+			converter,
 		)
+
+		assert.deepStrictEqual(forwarded, ["vls.generateTest"])
+		assert.equal(result, null)
+		assert.equal(state.information.length, 0)
 	})
 
-	it("says the server is down instead of sending a request", async () => {
+	it("explains a lens invoked without position arguments", async () => {
 		resetVscode()
-		const requests: unknown[] = []
-		registerClient(() => undefined)
-
-		await state.commands.get("vls.showFields")!("file:///project/main.v", "0", "1")
-
-		assert.equal(requests.length, 0)
-		assert.deepStrictEqual(state.information, ["VLS is not running."])
-	})
-
-	it("reports malformed lens arguments", async () => {
-		resetVscode()
-		const requests: unknown[] = []
-		registerClient(() => fakeClient(requests))
-
-		await state.commands.get("vls.showReferences")!("file:///project/main.v", 12, 3)
-
-		assert.equal(requests.length, 0)
-		assert.equal(state.errors.length, 1)
-		assert.match(state.errors[0]!, /Invalid VLS navigation lens arguments/)
-	})
-
-	it("rejects non-array location results without throwing", async () => {
-		resetVscode()
-		const shown: unknown[][] = []
-		state.commands.set("editor.action.showReferences", (...args: unknown[]) => {
-			shown.push(args)
-			return undefined
-		})
-		const client: VlsNavigationClient = {
-			async sendRequest<T>(): Promise<T> {
-				return null as T
-			},
-			protocol2CodeConverter: {
-				asLocation(): Location {
-					throw new Error("should not convert")
-				},
-			},
+		let called = false
+		const next = async (): Promise<unknown> => {
+			called = true
+			return [location]
 		}
 
-		await showVlsNavigation("vls.showReferences", ["file:///project/main.v", "0", "1"], client)
+		await handleVlsNavigationCommand("vls.showFields", [], next, converter)
 
-		assert.equal(shown.length, 1)
-		assert.deepStrictEqual(shown[0]![2], [])
+		assert.ok(!called)
+		assert.deepStrictEqual(state.information, ["Invoke this command from a VLS code lens."])
+	})
+
+	it("reports a failed VLS request without throwing", async () => {
+		resetVscode()
+		const next = async (): Promise<unknown> => {
+			throw new Error("server down")
+		}
+
+		await handleVlsNavigationCommand(
+			"vls.showReferences",
+			["file:///project/main.v", "0", "1"],
+			next,
+			converter,
+		)
+
+		assert.deepStrictEqual(state.errors, ["VLS: server down"])
 	})
 })
