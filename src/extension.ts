@@ -32,6 +32,7 @@ import { registerVlsMcpServers } from "./vlsMcp"
 import { registerSkillCommands } from "skills"
 import { registerTestExplorer } from "testExplorer"
 import { requiresServerRestart } from "./serverRestart"
+import { shouldPublishCompilerDiagnostics, vlsEngineAction } from "./enginePolicy"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
@@ -102,10 +103,14 @@ async function startVls(taskManager: VTaskManager): Promise<boolean> {
 
 /** Whether compiler diagnostics should publish right now. */
 function shouldRunCompilerDiagnostics(): boolean {
-	const engine = vscode.workspace.getConfiguration("v.diagnostics").get<string>("engine", "auto")
-	if (engine === "compiler") return true
-	if (engine === "vls") return false
-	return vlsHealthMonitor.isOverridden() || !(vlsManager?.isRunning() ?? false)
+	return shouldPublishCompilerDiagnostics({
+		engine: vscode.workspace.getConfiguration("v").get<string>("engine", "auto"),
+		diagnosticsEngine: vscode.workspace
+			.getConfiguration("v.diagnostics")
+			.get<string>("engine", "auto"),
+		vlsRunning: vlsManager?.isRunning() ?? false,
+		overridden: vlsHealthMonitor.isOverridden(),
+	})
 }
 
 export async function activate(context: ExtensionContext): Promise<void> {
@@ -533,20 +538,21 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				}
 			}
 
-			if (e.affectsConfiguration("v.vls.enable")) {
-				if (vlsEnabled && !vlsManager) {
-					// Start the client now that the user enabled it.
-					if (await startVls(taskManager)) {
-						dropVlsRetry()
-					} else {
-						ensureVlsRetry()
-					}
-				} else if (!vlsEnabled && vlsManager) {
-					// Stop the client if it was running and the user disabled it.
-					vlsManager.dispose()
-					vlsManager = undefined
-					log("VLS has been stopped.")
+			// v.engine is a lifecycle switch, not just a diagnostics preference:
+			// switching to "compiler" stops VLS, switching back starts it.
+			const vlsAction = vlsEngineAction(e, vlsEnabled, vlsManager !== undefined)
+			if (vlsAction === "start") {
+				if (await startVls(taskManager)) {
+					dropVlsRetry()
+				} else {
+					ensureVlsRetry()
 				}
+			} else if (vlsAction === "stop") {
+				vlsManager?.dispose()
+				vlsManager = undefined
+				vlsHealthMonitor.clearOverride()
+				dropVlsRetry()
+				log("VLS has been stopped.")
 			} else if (vlsEnabled && !vlsManager && requiresServerRestart(e)) {
 				// No manager is left to observe this change — a failed start
 				// disposes it — so a corrected command, arguments or compiler

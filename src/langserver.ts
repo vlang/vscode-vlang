@@ -10,6 +10,7 @@ import { vlsOutputChannel } from "./logger"
 import { effectiveToolSetting, managedToolExecutable } from "./managedTools"
 import { processLaunchCommand } from "./processExecution"
 import { requiresServerRestart } from "./serverRestart"
+import { isVlsEngineEnabled } from "./enginePolicy"
 import { migratedSetting } from "./settings"
 import { resolvedCommand } from "./vCommand"
 import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
@@ -30,9 +31,8 @@ function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean 
 /** Whether the V language server is enabled in settings. */
 export function isVlsEnabled(): boolean {
 	const engine = vscode.workspace.getConfiguration("v").get<string>("engine", "auto")
-	if (engine === "compiler") return false
 	const vlsEnabled = vscode.workspace.getConfiguration("v.vls").get<boolean>("enable", true)
-	return vlsEnabled
+	return isVlsEngineEnabled(engine, vlsEnabled)
 }
 
 /** Resolve the VLS executable the same way a server start does. */

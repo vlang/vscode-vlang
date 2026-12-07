@@ -1,6 +1,12 @@
 import * as assert from "node:assert/strict"
 import { describe, it, beforeEach } from "node:test"
 import { dedupeDiagnostics } from "../diagnosticsMerge"
+import {
+	isVlsEngineEnabled,
+	shouldPublishCompilerDiagnostics,
+	vlsEngineAction,
+} from "../enginePolicy"
+import type { SettingChange } from "../serverRestart"
 import { applyProfileFlags, resolveProfile } from "../profiles"
 import { VlsHealthMonitor } from "../vlsHealth"
 import { runDoctor, runDoctorAsync } from "../doctor"
@@ -17,6 +23,68 @@ function diag(line: number, msg: string): vscode.Diagnostic {
 	)
 	return d
 }
+
+function changed(...sections: string[]): SettingChange {
+	return { affectsConfiguration: (section: string) => sections.includes(section) }
+}
+
+describe("engine runtime switching", () => {
+	beforeEach(() => resetVscode())
+	it("changing v.engine toggles the VLS enable decision", () => {
+		assert.equal(isVlsEngineEnabled("auto", true), true)
+		assert.equal(isVlsEngineEnabled("compiler", true), false)
+		assert.equal(isVlsEngineEnabled("auto", false), false)
+	})
+	it("v.engine changes stop and start VLS", () => {
+		assert.equal(vlsEngineAction(changed("v.engine"), true, false), "start")
+		assert.equal(vlsEngineAction(changed("v.engine"), false, true), "stop")
+		assert.equal(vlsEngineAction(changed("v.vls.enable"), false, true), "stop")
+		assert.equal(vlsEngineAction(changed("v.engine"), false, false), "none")
+		assert.equal(vlsEngineAction(changed("v.vls.command"), true, false), "none")
+	})
+	it("compiler engine publishes diagnostics even while a stale VLS runs", () => {
+		assert.equal(
+			shouldPublishCompilerDiagnostics({
+				engine: "compiler",
+				diagnosticsEngine: "auto",
+				vlsRunning: true,
+				overridden: false,
+			}),
+			true,
+		)
+	})
+	it("auto engine defers to a running VLS and covers crashes", () => {
+		const state = {
+			engine: "auto",
+			diagnosticsEngine: "auto",
+			vlsRunning: true,
+			overridden: false,
+		}
+		assert.equal(shouldPublishCompilerDiagnostics(state), false)
+		assert.equal(shouldPublishCompilerDiagnostics({ ...state, vlsRunning: false }), true)
+		assert.equal(shouldPublishCompilerDiagnostics({ ...state, overridden: true }), true)
+	})
+	it("explicit diagnostics engine wins over v.engine", () => {
+		assert.equal(
+			shouldPublishCompilerDiagnostics({
+				engine: "compiler",
+				diagnosticsEngine: "vls",
+				vlsRunning: false,
+				overridden: false,
+			}),
+			false,
+		)
+		assert.equal(
+			shouldPublishCompilerDiagnostics({
+				engine: "auto",
+				diagnosticsEngine: "compiler",
+				vlsRunning: true,
+				overridden: false,
+			}),
+			true,
+		)
+	})
+})
 
 describe("engine fallback integration", () => {
 	beforeEach(() => resetVscode())
