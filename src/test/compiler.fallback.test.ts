@@ -114,7 +114,7 @@ describe("profiles integration", () => {
 	it("release flags in task args", () => {
 		setSetting("v.profiles", { debug: { flags: ["-g"] }, release: { flags: ["-prod"] } })
 		setSetting("v.buildProfile", "release")
-		assert.deepEqual(applyProfileFlags(["run", "."]), ["run", ".", "-prod"])
+		assert.deepEqual(applyProfileFlags(["run", "."]), ["-prod", "run", "."])
 	})
 	it("unknown profile yields no flags", () => {
 		setSetting("v.profiles", { debug: { flags: ["-g"] } })

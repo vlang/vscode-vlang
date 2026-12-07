@@ -9,7 +9,25 @@ describe("profiles", () => {
 		setSetting("v.profiles", { debug: { flags: ["-g"] }, release: { flags: ["-prod"] } })
 		setSetting("v.buildProfile", "release")
 		const out = applyProfileFlags(["run"])
-		assert.deepEqual(out, ["run", "-prod"])
+		assert.deepEqual(out, ["-prod", "run"])
+	})
+	it("puts profile flags before the subcommand and target", () => {
+		resetVscode()
+		setSetting("v.profiles", { debug: { flags: ["-g"] }, release: { flags: ["-prod"] } })
+		setSetting("v.buildProfile", "debug")
+		assert.deepEqual(applyProfileFlags(["-nocolor", "test", "."]), [
+			"-g",
+			"-nocolor",
+			"test",
+			".",
+		])
+		setSetting("v.buildProfile", "release")
+		assert.deepEqual(applyProfileFlags(["-nocolor", "test", "."]), [
+			"-prod",
+			"-nocolor",
+			"test",
+			".",
+		])
 	})
 	it("resolveProfile returns debug by default", () => {
 		resetVscode()

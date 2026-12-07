@@ -51,7 +51,9 @@ export function applyProfileFlags(
 	resource?: vscode.Uri,
 ): string[] {
 	const profile = resolveProfile(profileName, resource)
-	return [...baseArgs, ...profile.flags]
+	// V compiler flags have to come before the subcommand or target. Appending
+	// them makes `v -nocolor test . -g` read `-g` as a test file and fail.
+	return [...profile.flags, ...baseArgs]
 }
 
 export async function writeCompileFlagsFile(folderUri?: vscode.Uri): Promise<void> {
