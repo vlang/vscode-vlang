@@ -30,6 +30,21 @@ describe("v.mod dependency completion", () => {
 		const doc = fakeDoc(lines)
 		assert.equal(inDependenciesBlock(doc as never, pos(1, 3)), false)
 	})
+	it("suggests the actual lowercase manifest fields", () => {
+		const lines = ["Module {", "\tna", "}"]
+		const items = new VModCompletionProvider().provideCompletionItems(
+			fakeDoc(lines) as never,
+			pos(1, 3),
+		)
+		assert.deepEqual(items.map((item) => String(item.label)).sort(), [
+			"dependencies",
+			"description",
+			"license",
+			"name",
+			"version",
+		])
+		assert.ok(items.every((item) => String(item.insertText).endsWith(": ")))
+	})
 	it("lists installed modules incl. author namespaces", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmodules-"))
 		try {

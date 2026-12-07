@@ -6,7 +6,6 @@ export class CompilerDiagnosticsController {
 	private collection: vscode.DiagnosticCollection
 	private worker: CompilerWorker
 	private debounceTimers = new Map<string, NodeJS.Timeout>()
-	private disposables: vscode.Disposable[] = []
 	private shouldRun: () => boolean
 
 	constructor(worker?: CompilerWorker, shouldRun?: () => boolean) {
@@ -56,7 +55,7 @@ export class CompilerDiagnosticsController {
 		for (const t of this.debounceTimers.values()) clearTimeout(t)
 		this.debounceTimers.clear()
 		this.collection.dispose()
-		for (const d of this.disposables) d.dispose()
+		this.worker.dispose()
 	}
 
 	private schedule(uri: vscode.Uri): void {

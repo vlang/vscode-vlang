@@ -83,7 +83,7 @@ export const ProgressLocation = { Notification: 15 }
 
 export const Uri = {
 	file(fsPath: string) {
-		return { fsPath, toString: () => `file://${fsPath}` }
+		return { fsPath, scheme: "file", toString: () => `file://${fsPath}` }
 	},
 	parse(value: string) {
 		return Uri.file(value.replace(/^file:\/\//, ""))
@@ -314,4 +314,24 @@ export const Diagnostic = class {
 		this.code = undefined
 		this.source = undefined
 	}
+}
+
+export const Color = class {
+	constructor(
+		readonly red: number,
+		readonly green: number,
+		readonly blue: number,
+		readonly alpha: number,
+	) {}
+}
+
+export const ColorInformation = class {
+	constructor(
+		readonly range: unknown,
+		readonly color: InstanceType<typeof Color>,
+	) {}
+}
+
+export const ColorPresentation = class {
+	constructor(readonly label: string) {}
 }

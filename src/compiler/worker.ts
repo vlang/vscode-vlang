@@ -12,6 +12,8 @@ const execFileAsync = promisify(cp.execFile)
 
 export interface CompilerWorkerOptions {
 	debounceMs?: number
+	/** Replaces the compiler invocation with a deterministic check in tests. */
+	runCheck?: (target: string, cwd: string) => Promise<VCompilerDiagnostic[]>
 }
 
 function openDocuments(): vscode.TextDocument[] {
@@ -77,8 +79,11 @@ export class CompilerWorker {
 	private cache = new Map<string, vscode.Diagnostic[]>()
 	/** Previous cache keys per root, for atomic replacement. */
 	private rootKeys = new Map<string, Set<string>>()
+	private readonly runCheck: CompilerWorkerOptions["runCheck"]
 
-	constructor(_options: CompilerWorkerOptions = {}) {}
+	constructor(options: CompilerWorkerOptions = {}) {
+		this.runCheck = options.runCheck
+	}
 
 	dispose(): void {
 		for (const m of this.mirrors.values()) removeMirror(m)
@@ -97,6 +102,7 @@ export class CompilerWorker {
 	}
 
 	private async runCheckAsync(target: string, cwd: string): Promise<VCompilerDiagnostic[]> {
+		if (this.runCheck) return this.runCheck(target, cwd)
 		const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
 		const cmd = resolvedCommand(setting, cwd) ?? "v"
 		const launch = processLaunchCommand(cmd, ["-check", "-json-errors", target])
