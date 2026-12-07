@@ -60,6 +60,9 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	// Otherwise a stale onDidEndTaskProcess from the previous task can be
 	// captured by the next taskExit, attributing the wrong exit code.
 	// macOS cleans up task terminals slower than Linux, making the race visible there.
+	// The new execution is captured via onDidStartTask and only its own end
+	// event is accepted by identity, so a stale pending end from a previous
+	// task (already gone from taskExecutions) can never match.
 	await waitFor(async () => {
 		const running = vscode.tasks.taskExecutions.filter(
 			(execution) => execution.task.definition.type === "v",

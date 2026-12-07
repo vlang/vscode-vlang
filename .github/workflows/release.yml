@@ -5,7 +5,7 @@ name: Release
 # change without the workflow silently never firing; a trigger that never
 # matches is invisible until someone wonders why no release appeared.
 # Pre-releases use a hyphen-suffixed tag on the same numeric base
-# (e.g. 0.3.0-rc.1 for package.json 0.3.0): package.json stays numeric because
+# (e.g. 0.3.1-rc.1 for package.json 0.3.1): package.json stays numeric because
 # the Marketplace rejects semver prerelease versions, and the workflow builds a
 # pre-release-marked VSIX for those tags. Following the Marketplace guidance,
 # stable releases use an even minor and prereleases use an odd minor, so a
@@ -67,6 +67,26 @@ jobs:
             exit 1
           fi
         if: startsWith(github.ref, 'refs/tags/')
+      - name: Ensure prerelease version is not already published
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && env.PRE_RELEASE != ''
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          # Allow reruns of the exact same tag (idempotent).
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; treating as rerun, skipping published-version check."
+            exit 0
+          fi
+          # Detect a repeated RC that reuses an already-published numeric version:
+          # rc.2 with the same package.json as rc.1 would otherwise pass with
+          # --skip-duplicate and silently leave the gallery unchanged.
+          published="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}}") || echo "")"
+          if [ "$published" = "$pkg" ]; then
+            echo "Version $pkg is already published to Open VSX; bump package.json for this prerelease (a distinct numeric version is required per RC)."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Run tests
         run: npm test
       - name: Run grammar tests
@@ -129,6 +149,8 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - name: Install dependencies
+        run: npm ci
       - name: Download VSIX artifact
         uses: actions/download-artifact@v4
         with:
