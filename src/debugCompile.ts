@@ -160,12 +160,56 @@ export interface CppdbgPipeTransport {
  * The remote debugger path goes verbatim after the pipe arguments: resolving
  * it locally would substitute the wrong executable whenever the remote gdb
  * or lldb-dap lives at a different path. Extra debugger arguments (e.g.
- * gdb's `-i=dap`) follow the remote path. */
+ * gdb's `-i=dap`) follow the remote path.
+ *
+ * For shell-based transports (`ssh`, `plink`) each remote word is quoted
+ * first: those programs join everything after the destination with spaces and
+ * let the remote shell re-split it, so an unquoted `-iex` would take only the
+ * first word of its command (`-iex set print pretty on` runs just `set`).
+ */
 export function pipeTransportArgs(
 	pipeTransport: CppdbgPipeTransport,
 	debuggerArgs: string[] = [],
 ): string[] {
-	return [...(pipeTransport.pipeArgs ?? []), pipeTransport.debuggerPath, ...debuggerArgs]
+	const remoteCommand = [pipeTransport.debuggerPath, ...debuggerArgs]
+	const args = pipeTransport.pipeArgs ?? []
+	if (pipeRunsRemoteShell(pipeTransport.pipeProgram)) {
+		return [...args, ...remoteCommand.map(quoteRemoteShellArgument)]
+	}
+	return [...args, ...remoteCommand]
+}
+
+/** Quote one word for the remote shell a pipe program runs the command in.
+ *
+ * OpenSSH and plink hand the joined command line to the remote login shell,
+ * so each word must already be quoted for that shell to recover the original
+ * boundaries. Single quotes are the POSIX form: nothing expands inside them,
+ * and an embedded quote is written as `'\''`. Words made only of safe
+ * characters stay bare, keeping simple commands readable.
+ */
+export function quoteRemoteShellArgument(value: string): string {
+	if (value === "") {
+		return "''"
+	}
+	if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) {
+		return value
+	}
+	return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+/** Whether a pipe program hands its trailing arguments to a remote shell.
+ *
+ * ssh and plink join the words after the destination and let the remote shell
+ * re-split them. Other pipe programs (docker exec, wsl, a wrapper script)
+ * exec the debugger with the argv they were given, where adding quotes would
+ * corrupt the arguments instead of preserving them.
+ */
+function pipeRunsRemoteShell(pipeProgram: string): boolean {
+	const name = path
+		.basename(pipeProgram)
+		.toLowerCase()
+		.replace(/\.exe$/, "")
+	return name === "ssh" || name === "plink"
 }
 
 /** An environment entry for the debugged program. */
@@ -481,6 +525,18 @@ export function quoteCliArgument(value: string): string {
 export function isCommandReference(value: string): boolean {
 	const trimmed = value.trim()
 	return trimmed === "${command:v.pickProcess}" || trimmed === "${command:pickProcess}"
+}
+
+/** Whether a launch value still contains any unsubstituted `${command:...}`.
+ *
+ * `isCommandReference` knows only the documented process picker, but a
+ * custom command such as `${command:myExtension.getPid}` is just as
+ * unresolved at the first provider hook: the command has not run, so its
+ * result cannot be validated as a PID yet. Both forms are deferred to
+ * `resolveDebugConfigurationWithSubstitutedVariables`.
+ */
+export function isUnresolvedCommandReference(value: string): boolean {
+	return /\$\{command:[^}]+\}/.test(value)
 }
 
 /** Whether a `${command:...}` picker reference should be ignored for attach.

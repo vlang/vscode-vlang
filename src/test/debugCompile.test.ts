@@ -12,6 +12,7 @@ import {
 	gdbSetupCommandToCli,
 	gdbSetupCommands,
 	isCommandReference,
+	isUnresolvedCommandReference,
 	shouldSkipProcessPicker,
 	lldbDapFields,
 	mainFunctionLines,
@@ -22,6 +23,7 @@ import {
 	pipeTransportArgs,
 	preflightGdb,
 	quoteCliArgument,
+	quoteRemoteShellArgument,
 	resolveDebuggerCommand,
 	vPrintersPath,
 	withEnvFileEntries,
@@ -575,6 +577,15 @@ describe("V debug compile", () => {
 			assert.ok(!isCommandReference(""))
 		})
 
+		it("recognizes any unsubstituted command reference", () => {
+			// A custom command is as unresolved as the documented picker at
+			// the first hook, so both are deferred.
+			assert.ok(isUnresolvedCommandReference("${command:v.pickProcess}"))
+			assert.ok(isUnresolvedCommandReference("${command:myExtension.getPid}"))
+			assert.ok(!isUnresolvedCommandReference("1234"))
+			assert.ok(!isUnresolvedCommandReference(""))
+		})
+
 		it("skips the picker reference when a core file is present", () => {
 			// The attach schema defaults processId to the picker, so a
 			// core-file-only config still carries it; running the picker
@@ -725,6 +736,77 @@ describe("V debug compile", () => {
 				["/usr/bin/lldb-dap"],
 			)
 		})
+
+		it("quotes complete remote arguments for ssh", () => {
+			// OpenSSH joins the words after the destination and the remote
+			// shell re-splits them: without quoting, gdb's -iex would take
+			// only "set" and run "print pretty on" as positional arguments.
+			const args = pipeTransportArgs(
+				{ pipeProgram: "ssh", pipeArgs: ["-T", "host"], debuggerPath: "/usr/bin/gdb" },
+				["-i=dap", "-iex", "set print pretty on"],
+			)
+			assert.deepStrictEqual(args, [
+				"-T",
+				"host",
+				"/usr/bin/gdb",
+				"-i=dap",
+				"-iex",
+				"'set print pretty on'",
+			])
+			assert.deepStrictEqual(posixWords(args.slice(2).join(" ")), [
+				"/usr/bin/gdb",
+				"-i=dap",
+				"-iex",
+				"set print pretty on",
+			])
+		})
+
+		it("quotes source-mapping commands for ssh", () => {
+			const command = 'set substitute-path "/build dir" /src'
+			const args = pipeTransportArgs(
+				{ pipeProgram: "ssh", pipeArgs: ["host"], debuggerPath: "/usr/bin/gdb" },
+				["-iex", command],
+			)
+			assert.deepStrictEqual(args, ["host", "/usr/bin/gdb", "-iex", `'${command}'`])
+			assert.deepStrictEqual(posixWords(args.slice(1).join(" ")), [
+				"/usr/bin/gdb",
+				"-iex",
+				command,
+			])
+		})
+
+		it("quotes for plink too", () => {
+			assert.deepStrictEqual(
+				pipeTransportArgs(
+					{ pipeProgram: "C:\\Program Files\\PuTTY\\plink.exe", debuggerPath: "gdb" },
+					["-iex", "set print pretty on"],
+				),
+				["gdb", "-iex", "'set print pretty on'"],
+			)
+		})
+
+		it("leaves a pipe that execs the debugger directly unquoted", () => {
+			// docker exec (like wsl or a wrapper script) passes argv straight
+			// through; quoting there would become part of the argument.
+			assert.deepStrictEqual(
+				pipeTransportArgs(
+					{
+						pipeProgram: "docker",
+						pipeArgs: ["exec", "-i", "container"],
+						debuggerPath: "/usr/bin/gdb",
+					},
+					["-iex", "set print pretty on"],
+				),
+				["exec", "-i", "container", "/usr/bin/gdb", "-iex", "set print pretty on"],
+			)
+		})
+
+		it("quotes empty arguments and embedded single quotes", () => {
+			assert.strictEqual(quoteRemoteShellArgument(""), "''")
+			assert.strictEqual(quoteRemoteShellArgument("a b"), "'a b'")
+			assert.strictEqual(quoteRemoteShellArgument("it's"), "'it'\\''s'")
+			assert.strictEqual(quoteRemoteShellArgument("/usr/bin/gdb"), "/usr/bin/gdb")
+		})
 	})
 
 	describe("probe exit codes and CLI quoting", () => {
@@ -754,3 +836,38 @@ describe("V debug compile", () => {
 		})
 	})
 })
+
+// Minimal POSIX word splitting for the quoted remote command: enough for the
+// single quotes and backslash escapes quoteRemoteShellArgument emits.
+function posixWords(command: string): string[] {
+	const words: string[] = []
+	let word = ""
+	let started = false
+	for (let index = 0; index < command.length; index++) {
+		const char = command[index]!
+		if (char === "'") {
+			started = true
+			index++
+			while (index < command.length && command[index] !== "'") {
+				word += command[index]
+				index++
+			}
+		} else if (char === "\\" && index + 1 < command.length) {
+			started = true
+			word += command[++index]
+		} else if (/\s/.test(char)) {
+			if (started) {
+				words.push(word)
+				word = ""
+				started = false
+			}
+		} else {
+			started = true
+			word += char
+		}
+	}
+	if (started) {
+		words.push(word)
+	}
+	return words
+}

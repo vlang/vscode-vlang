@@ -1,0 +1,145 @@
+import * as assert from "assert"
+import { beforeEach, describe, it } from "node:test"
+import type * as vscode from "vscode"
+import { VDebugConfigurationProvider } from "../debugger"
+import { resetVscode, setSetting, state } from "./fixtures/vscode"
+
+// The pipe only exists to skip the local gdb probe in these tests; node is
+// always resolvable while the tests run, the remote gdb is never executed.
+const pipeTransport = {
+	pipeProgram: process.execPath,
+	pipeArgs: ["remote"],
+	debuggerPath: "/usr/bin/gdb",
+}
+
+function attachConfig(
+	processId: string | undefined,
+	extra: Record<string, unknown> = {},
+): vscode.DebugConfiguration {
+	return {
+		type: "v",
+		request: "attach",
+		name: "attach",
+		program: "/tmp/app",
+		...(processId !== undefined ? { processId } : {}),
+		pipeTransport,
+		...extra,
+	}
+}
+
+describe("V debug configuration provider", () => {
+	beforeEach(() => resetVscode())
+
+	it("keeps the picker reference for the substituted hook", async () => {
+		// At the first hook VS Code has not run ${command:...} yet. The
+		// provider must not validate it as a PID (it used to cancel with
+		// "attach needs a processId, a coreFile, or a remote target").
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(
+			undefined,
+			attachConfig("${command:v.pickProcess}"),
+		)
+		assert.ok(resolved)
+		assert.strictEqual(resolved.processId, "${command:v.pickProcess}")
+		assert.strictEqual(resolved.pid, undefined)
+		assert.deepStrictEqual(state.errors, [])
+		assert.strictEqual(state.quickPicks, 0)
+	})
+
+	it("keeps a custom command reference for the substituted hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(
+			undefined,
+			attachConfig("${command:myExtension.getPid}"),
+		)
+		assert.ok(resolved)
+		assert.strictEqual(resolved.processId, "${command:myExtension.getPid}")
+		assert.deepStrictEqual(state.errors, [])
+	})
+
+	it("converts a numeric processId in the first hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, attachConfig("1234"))
+		assert.ok(resolved)
+		assert.strictEqual(resolved.pid, 1234)
+		assert.strictEqual(resolved.processId, undefined)
+	})
+
+	it("converts a substituted command result to a pid in the second hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const first = await provider.resolveDebugConfiguration(
+			undefined,
+			attachConfig("${command:myExtension.getPid}"),
+		)
+		assert.ok(first)
+		const second = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
+			...first,
+			processId: "4321",
+		})
+		assert.ok(second)
+		assert.strictEqual(second.pid, 4321)
+		assert.strictEqual(second.processId, undefined)
+	})
+
+	it("rejects a substituted value that is not a PID in the second hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const first = await provider.resolveDebugConfiguration(
+			undefined,
+			attachConfig("${command:myExtension.getPid}"),
+		)
+		assert.ok(first)
+		const second = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
+			...first,
+			processId: "not-a-pid",
+		})
+		assert.strictEqual(second, undefined)
+		assert.match(state.errors[0] ?? "", /is not a process ID/)
+	})
+
+	it("does not set a pid next to a core file in the second hook", async () => {
+		// GDB DAP tries pid first, so a pid added after substitution would
+		// silently ignore the core dump the user asked for.
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfigurationWithSubstitutedVariables(
+			undefined,
+			{
+				type: "v",
+				request: "attach",
+				name: "attach",
+				program: "/tmp/app",
+				processId: "4321",
+				coreFile: "/tmp/core.test",
+			},
+		)
+		assert.ok(resolved)
+		assert.strictEqual(resolved.pid, undefined)
+		assert.strictEqual(resolved.processId, undefined)
+		assert.strictEqual(resolved.coreFile, "/tmp/core.test")
+	})
+
+	it("reports an attach with nothing to attach to in the second hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfigurationWithSubstitutedVariables(
+			undefined,
+			{ type: "v", request: "attach", name: "attach", program: "/tmp/app" },
+		)
+		assert.strictEqual(resolved, undefined)
+		assert.match(state.errors[0] ?? "", /attach needs a processId/)
+	})
+
+	it("passes a command reference through to cppdbg", async () => {
+		// cpptools substitutes ${command:...} itself, so the cppdbg fallback
+		// keeps the reference instead of converting it.
+		setSetting("v.debug.adapter", "cppdbg")
+		state.extensions.set("ms-vscode.cpptools", {})
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, {
+			...attachConfig("${command:myExtension.getPid}"),
+			miDebuggerPath: process.execPath,
+		})
+		assert.ok(resolved)
+		assert.strictEqual(resolved.type, "cppdbg")
+		assert.strictEqual(resolved.processId, "${command:myExtension.getPid}")
+		assert.deepStrictEqual(state.errors, [])
+	})
+})
