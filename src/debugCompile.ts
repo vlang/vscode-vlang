@@ -205,9 +205,14 @@ export function quoteRemoteShellArgument(value: string): string {
  * corrupt the arguments instead of preserving them.
  */
 function pipeRunsRemoteShell(pipeProgram: string): boolean {
-	const name = path
-		.basename(pipeProgram)
-		.toLowerCase()
+	// The configured program can be a path in another platform's style (a
+	// Windows `plink.exe` path while the tests run on a POSIX host), so split
+	// on both separators instead of the host's path.basename.
+	const name = pipeProgram
+		.split(/[\\/]/)
+		.filter((part) => part !== "")
+		.pop()
+		?.toLowerCase()
 		.replace(/\.exe$/, "")
 	return name === "ssh" || name === "plink"
 }
