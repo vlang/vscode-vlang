@@ -5,10 +5,34 @@ import * as path from "path"
 import * as fs from "node:fs"
 import { createMirror, removeMirror, writeBufferToMirror } from "./mirror"
 import { parseJsonErrors, toVscodeDiagnostic, VCompilerDiagnostic } from "./parse"
-import { resolvedCommand } from "../vCommand"
+import { findWordOccurrences, isDeclarationOccurrence } from "./symbols"
+import type { WordOccurrence } from "./symbols"
+import { resolvedVCommand } from "../vExecutable"
 import { processLaunchCommand } from "../processExecution"
 
 const execFileAsync = promisify(cp.execFile)
+
+/** Compare URIs and paths the way the host filesystem does. */
+function fileKey(file: string): string {
+	const normalized = path.normalize(file)
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized
+}
+
+function isVSource(file: string): boolean {
+	return /\.(v|vsh|vh|vv)$/.test(file)
+}
+
+/**
+ * Resolve the V compiler the way tasks and VLS do, including a managed tool
+ * installation. `v.executablePath` alone misses the managed executable, which
+ * lives outside PATH in extension storage.
+ */
+export function resolveCompilerCommand(workspaceFolder?: string): string | undefined {
+	return resolvedVCommand(
+		workspaceFolder ? vscode.Uri.file(workspaceFolder) : undefined,
+		workspaceFolder,
+	)
+}
 
 export interface CompilerWorkerOptions {
 	debounceMs?: number
@@ -101,16 +125,21 @@ export class CompilerWorker {
 		}
 	}
 
-	private async runCheckAsync(target: string, cwd: string): Promise<VCompilerDiagnostic[]> {
+	private async runCheckAsync(
+		target: string,
+		cwd: string,
+		resolveRoot = cwd,
+	): Promise<VCompilerDiagnostic[]> {
 		if (this.runCheck) return this.runCheck(target, cwd)
-		const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
-		const cmd = resolvedCommand(setting, cwd) ?? "v"
+		const cmd = resolveCompilerCommand(resolveRoot)
+		if (!cmd) return []
 		const launch = processLaunchCommand(cmd, ["-check", "-json-errors", target])
 		try {
 			const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
 				cwd,
 				timeout: 120000,
 				windowsHide: true,
+				windowsVerbatimArguments: launch.windowsVerbatimArguments,
 			} as never)
 			return parseJsonErrors(`${stdout ?? ""}\n${stderr ?? ""}`, cwd)
 		} catch (e: unknown) {
@@ -166,6 +195,94 @@ export class CompilerWorker {
 		}
 	}
 
+	/** The open buffer for a file, when the editor has one. */
+	private documentFor(file: string): vscode.TextDocument | undefined {
+		const key = fileKey(file)
+		return openDocuments().find((d) => d.uri.scheme === "file" && fileKey(d.uri.fsPath) === key)
+	}
+
+	/** Current contents of a file: the open buffer wins over the saved file. */
+	private readText(file: string): string | undefined {
+		const doc = this.documentFor(file)
+		if (doc) return doc.getText()
+		try {
+			return fs.readFileSync(file, "utf8")
+		} catch {
+			return undefined
+		}
+	}
+
+	private openDocumentVersions(): Map<string, number> {
+		const versions = new Map<string, number>()
+		for (const doc of openDocuments()) {
+			if (doc.uri.scheme === "file") versions.set(fileKey(doc.uri.fsPath), doc.version)
+		}
+		return versions
+	}
+
+	private versionsStillCurrent(versions: Map<string, number>): boolean {
+		const current = this.openDocumentVersions()
+		if (current.size !== versions.size) return false
+		for (const [key, version] of versions) {
+			if (current.get(key) !== version) return false
+		}
+		return true
+	}
+
+	/** Copy one module directory (buffers first) into the mirror, dropping stale files. */
+	private syncDirectory(root: string, mirror: string, directory: string): void {
+		const relDir = path.relative(root, directory)
+		const mirrorDir = path.join(mirror, relDir)
+		const keep = new Set<string>()
+		try {
+			for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+				if (!entry.isFile() || !isVSource(entry.name)) continue
+				const file = path.join(directory, entry.name)
+				keep.add(fileKey(file))
+				this.syncMirrorFile(
+					root,
+					mirror,
+					path.join(relDir, entry.name),
+					vscode.Uri.file(file),
+				)
+			}
+		} catch {
+			/* the directory disappeared */
+		}
+		// Open buffers that are not on disk yet still belong to the module.
+		for (const doc of openDocuments()) {
+			if (doc.uri.scheme !== "file" || !isVSource(doc.uri.fsPath)) continue
+			if (fileKey(path.dirname(doc.uri.fsPath)) !== fileKey(directory)) continue
+			if (keep.has(fileKey(doc.uri.fsPath))) continue
+			keep.add(fileKey(doc.uri.fsPath))
+			this.syncMirrorFile(
+				root,
+				mirror,
+				path.join(relDir, path.basename(doc.uri.fsPath)),
+				doc.uri,
+			)
+		}
+		try {
+			for (const name of fs.readdirSync(mirrorDir)) {
+				if (!isVSource(name)) continue
+				if (!keep.has(fileKey(path.join(directory, name)))) {
+					fs.rmSync(path.join(mirrorDir, name), { force: true })
+				}
+			}
+		} catch {
+			/* no mirror directory yet */
+		}
+	}
+
+	/**
+	 * What to hand the compiler for one document. V expands sibling files of a
+	 * module for a normal `.v` input; a test file (driver.v) or a script is its
+	 * own compilation unit.
+	 */
+	private checkTarget(file: string): string {
+		return /\.v$/.test(file) && !file.endsWith("_test.v") ? path.dirname(file) : file
+	}
+
 	checkProject(rootUri?: vscode.Uri): vscode.Diagnostic[] {
 		// Non-blocking: serve the cache and refresh in the background. The live
 		// diagnostics path uses checkProjectAsync; no compiler invocation here
@@ -188,7 +305,7 @@ export class CompilerWorker {
 		const root = rootUri?.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 		if (!root) return []
 		const mirror = this.ensureMirror(root, true)
-		const diags = await this.runCheckAsync(mirror, mirror)
+		const diags = await this.runCheckAsync(mirror, mirror, root)
 		return this.applyProjectDiags(root, mirror, diags)
 	}
 
@@ -237,7 +354,12 @@ export class CompilerWorker {
 		const mirror = this.ensureMirror(root)
 		const rel = path.relative(root, uri.fsPath)
 		if (rel.startsWith("..")) {
-			const diags = await this.runCheckAsync(uri.fsPath, root)
+			const target = this.checkTarget(uri.fsPath)
+			const diags = await this.runCheckAsync(
+				target,
+				path.dirname(uri.fsPath),
+				path.dirname(uri.fsPath),
+			)
 			const fileDiags = diags
 				.map((d) => toVscodeDiagnostic(d, root))
 				.filter((r) => r.uri.toString() === uri.toString())
@@ -245,13 +367,16 @@ export class CompilerWorker {
 			this.cache.set(uri.toString(), fileDiags)
 			return fileDiags
 		}
+		// The compiler needs the whole module, and the mirror needs every
+		// buffer of it, not just the document that triggered this check.
+		this.syncDirectory(root, mirror, path.dirname(uri.fsPath))
 		const alive = this.syncMirrorFile(root, mirror, rel, uri)
 		if (!alive) {
 			this.cache.delete(uri.toString())
 			return []
 		}
 		const mirrorFile = path.join(mirror, rel)
-		const diags = await this.runCheckAsync(mirrorFile, mirror)
+		const diags = await this.runCheckAsync(this.checkTarget(mirrorFile), mirror, root)
 		const fileDiags: vscode.Diagnostic[] = []
 		for (const d of diags) {
 			const { uri: dUri, diagnostic } = toVscodeDiagnostic(d, mirror)
@@ -285,8 +410,7 @@ export class CompilerWorker {
 	/** Ask the compiler (`v where`) for a symbol, scoped to the workspace. */
 	private async whereDefinition(word: string, root: string): Promise<vscode.Location | null> {
 		if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(word)) return null
-		const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
-		const cmd = resolvedCommand(setting, root)
+		const cmd = resolveCompilerCommand(root)
 		if (!cmd) return null
 		const launch = processLaunchCommand(cmd, ["where", word, "-dir", root])
 		try {
@@ -294,6 +418,7 @@ export class CompilerWorker {
 				cwd: root,
 				timeout: 30000,
 				windowsHide: true,
+				windowsVerbatimArguments: launch.windowsVerbatimArguments,
 			} as never)
 			const hit = parseVWhere(`${stdout ?? ""}\n${stderr ?? ""}`, root)
 			if (!hit) return null
@@ -352,24 +477,16 @@ export class CompilerWorker {
 		const word = this.findWord(uri, position)
 		if (!word) return []
 		const root = this.workspaceRoot(uri)
-		const files = this.vFilesSync(root)
 		const esc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-		const re = new RegExp(`\\b${esc}\\b`)
 		const out: vscode.Location[] = []
-		for (const f of files) {
-			let text: string
-			try {
-				text = fs.readFileSync(f, "utf8")
-			} catch {
-				continue
-			}
+		for (const f of this.vFilesSync(root)) {
+			const text = this.readText(f)
+			if (text === undefined) continue
 			const lines = text.split(/\r?\n/)
 			for (let i = 0; i < lines.length; i++) {
-				const line = lines[i] ?? ""
-				let m: RegExpExecArray | null
 				const g = new RegExp(`\\b${esc}\\b`, "g")
-				while ((m = g.exec(line)) !== null) {
-					void re
+				let m: RegExpExecArray | null
+				while ((m = g.exec(lines[i] ?? "")) !== null) {
 					out.push(
 						new vscode.Location(
 							vscode.Uri.file(f),
@@ -390,10 +507,59 @@ export class CompilerWorker {
 	): vscode.WorkspaceEdit | null {
 		const word = this.findWord(uri, position)
 		if (!word || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) return null
-		const refs = this.getReferences(uri, position)
-		if (refs.length === 0) return null
+		const versions = this.openDocumentVersions()
+		const root = this.workspaceRoot(uri)
+		const occurrences: {
+			file: string
+			lineText: string
+			occurrence: WordOccurrence
+		}[] = []
+		for (const file of this.vFilesSync(root)) {
+			const text = this.readText(file)
+			if (text === undefined) continue
+			const lines = text.split(/\r?\n/)
+			for (const occurrence of findWordOccurrences(text, word)) {
+				occurrences.push({ file, lineText: lines[occurrence.line] ?? "", occurrence })
+			}
+		}
+		// The fallback has no type information. Allow the rename only when the
+		// text identifies exactly one declaration and no occurrence could name
+		// something else (a member, a field key, an import).
+		let declarations = 0
+		for (const { lineText, occurrence } of occurrences) {
+			if (occurrence.context === "comment" || occurrence.context === "string") continue
+			if (occurrence.memberAccess || occurrence.named) return null
+			if (/^\s*(?:import|module)\b/.test(lineText)) return null
+			if (/@\[[^\]]*$/.test(lineText.slice(0, occurrence.character + word.length)))
+				return null
+			if (isDeclarationOccurrence(lineText, occurrence, word)) declarations++
+		}
+		if (declarations !== 1) return null
 		const edit = new vscode.WorkspaceEdit()
-		for (const r of refs) edit.replace(r.uri, r.range, newName)
+		const planned: { file: string; line: number; character: number }[] = []
+		for (const { file, occurrence } of occurrences) {
+			if (occurrence.context === "comment" || occurrence.context === "string") continue
+			edit.replace(
+				vscode.Uri.file(file),
+				new vscode.Range(
+					occurrence.line,
+					occurrence.character,
+					occurrence.line,
+					occurrence.character + word.length,
+				),
+				newName,
+			)
+			planned.push({ file, line: occurrence.line, character: occurrence.character })
+		}
+		if (planned.length === 0) return null
+		// The edit is applied to live buffers after we return: refuse it when a
+		// document moved while the ranges were being computed, or when a range
+		// no longer covers the word.
+		if (!this.versionsStillCurrent(versions)) return null
+		for (const p of planned) {
+			const lineText = (this.readText(p.file) ?? "").split(/\r?\n/)[p.line] ?? ""
+			if (lineText.slice(p.character, p.character + word.length) !== word) return null
+		}
 		return edit
 	}
 
@@ -439,15 +605,21 @@ export class CompilerWorker {
 	}
 
 	private vFilesSync(root: string): string[] {
-		const docFiles = openDocuments()
-			.filter((d) => d.uri.scheme === "file" && /\.(v|vsh|vh|vv)$/.test(d.uri.fsPath))
-			.map((d) => d.uri.fsPath)
-		if (docFiles.length > 0) {
-			const inRoot = docFiles.filter((f) => !path.relative(root, f).startsWith(".."))
-			if (inRoot.length > 0) return inRoot
-		}
 		const out: string[] = []
-		function walk(dir: string) {
+		const seen = new Set<string>()
+		const add = (file: string): void => {
+			const key = fileKey(file)
+			if (seen.has(key)) return
+			seen.add(key)
+			out.push(file)
+		}
+		// Buffers first: an unsaved file must be found even when it is not on disk.
+		for (const doc of openDocuments()) {
+			if (doc.uri.scheme !== "file" || !isVSource(doc.uri.fsPath)) continue
+			if (path.relative(root, doc.uri.fsPath).startsWith("..")) continue
+			add(doc.uri.fsPath)
+		}
+		const walk = (dir: string): void => {
 			let entries: fs.Dirent[]
 			try {
 				entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -459,8 +631,8 @@ export class CompilerWorker {
 				const full = path.join(dir, e.name)
 				if (e.isDirectory()) {
 					if (out.length < 500) walk(full)
-				} else if (/\.(v|vsh|vh|vv)$/.test(e.name)) {
-					out.push(full)
+				} else if (isVSource(e.name)) {
+					add(full)
 					if (out.length >= 500) return
 				}
 			}

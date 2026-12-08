@@ -31,6 +31,11 @@ type StatusBarItem = {
 	dispose(): void
 }
 
+type RangeShape = {
+	start: { line: number; character: number }
+	end: { line: number; character: number }
+}
+
 // The shape a test hands to a register* function: the subscriptions array it
 // pushes disposables into is all any of them read from a real context here.
 
@@ -67,6 +72,7 @@ export function resetVscode(): void {
 	workspace.isTrusted = true
 	window.activeTextEditor = undefined
 	workspace.workspaceFolders = undefined
+	workspace.textDocuments = []
 }
 
 export function setSetting(key: string, value: unknown, scope: Scope = "global"): void {
@@ -90,6 +96,42 @@ export const Uri = {
 	},
 }
 
+export const Position = class {
+	constructor(
+		readonly line: number,
+		readonly character: number,
+	) {}
+}
+
+export const Location = class {
+	constructor(
+		readonly uri: ReturnType<typeof Uri.file>,
+		readonly range: RangeShape,
+	) {}
+}
+
+/** Records replace() calls so tests can assert exactly which ranges an edit
+ * would rewrite, keyed by the URI the edit targets.
+ */
+export const WorkspaceEdit = class {
+	private edits = new Map<string, { range: RangeShape; newText: string }[]>()
+
+	replace(uri: ReturnType<typeof Uri.file>, range: RangeShape, newText: string): void {
+		const key = uri.toString()
+		const list = this.edits.get(key) ?? []
+		list.push({ range, newText })
+		this.edits.set(key, list)
+	}
+
+	get(uri: ReturnType<typeof Uri.file>): { range: RangeShape; newText: string }[] {
+		return this.edits.get(uri.toString()) ?? []
+	}
+
+	entries(): [string, { range: RangeShape; newText: string }[]][] {
+		return [...this.edits.entries()]
+	}
+}
+
 export const commands = {
 	registerCommand(name: string, callback: (...args: unknown[]) => unknown) {
 		state.commands.set(name, callback)
@@ -103,6 +145,7 @@ export const commands = {
 export const workspace = {
 	isTrusted: true,
 	workspaceFolders: undefined as { uri: ReturnType<typeof Uri.file> }[] | undefined,
+	textDocuments: [] as unknown[],
 	getWorkspaceFolder(_uri: unknown) {
 		return undefined
 	},
