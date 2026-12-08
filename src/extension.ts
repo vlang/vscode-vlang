@@ -1,5 +1,6 @@
 import { registerCommands, registerNumberHover, registerVlsCommands } from "commands"
 import { registerCodeActions } from "./codeActions"
+import { registerCommandPicker } from "./commandPicker"
 import { createExtensionAPI } from "./extensionAPI"
 import { vDocumentSelector } from "./documentSelector"
 import { registerDebugger } from "./debugger"
@@ -192,6 +193,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			legend,
 		),
 	)
+	registerCommandPicker(context)
 	const taskManager = registerVTasks(context)
 
 	// Register the debugger so a V program can be launched under gdb. The compile
