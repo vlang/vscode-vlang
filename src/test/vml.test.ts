@@ -341,7 +341,7 @@ describe("VML round-2 reviewer fixes", () => {
 		assert.ok(button)
 		const rules = collectRules(nodes, button)
 		const vars = collectVariables(nodes, button)
-		assert.strictEqual(vars["@brand"], "#3478D4")
+		assert.strictEqual(vars.values["@brand"], "#3478D4")
 		const resolved = resolvedDeclarations(button, rules, ancestorsOf(nodes, button), vars)
 		assert.strictEqual(resolved["background"], "#3478D4")
 		const hover = hoverTextFor(button, rules, ancestorsOf(nodes, button), vars)
@@ -600,24 +600,27 @@ describe("VML round-4 reviewer fixes", () => {
 		assert.strictEqual(resolved["color"], "#3478D4")
 	})
 
-	it("collects light/dark theme variables", () => {
+	it("collects light/dark theme variables per mode", () => {
 		const nodes = parseVml(
-			"light { @top: #333333; }\nScreen {\n\tStyle {\n\t\tlight { @brand: #111111; }\n\t\tdark { @brand: #222222; }\n\t\tButton { background: @brand; color: @top; }\n\t}\n\tButton { id: b }\n}",
+			"light { @top: #333333; }\ndark { @top: #444444; }\nScreen {\n\tStyle {\n\t\tlight { @brand: #111111; }\n\t\tdark { @brand: #222222; }\n\t\tButton { background: @brand; color: @top; }\n\t}\n\tButton { id: b }\n}",
 		)
 		const button = nodes[0]?.children[0]
 		assert.ok(button)
 		const vars = collectVariables(nodes, button)
-		assert.ok(vars["@brand"] !== undefined && vars["@brand"] !== "@brand")
-		// Later blocks win, mirroring the cascade merge.
-		assert.strictEqual(vars["@brand"], "#222222")
+		// Each theme keeps its own scope instead of the last block winning.
+		assert.strictEqual(vars.light["@brand"], "#111111")
+		assert.strictEqual(vars.dark["@brand"], "#222222")
+		assert.strictEqual(vars.light["@top"], "#333333")
+		assert.strictEqual(vars.dark["@top"], "#444444")
 		const resolved = resolvedDeclarations(
 			button,
 			collectRules(nodes, button),
 			ancestorsOf(nodes, button),
 			vars,
 		)
-		assert.strictEqual(resolved["background"], "#222222")
-		assert.strictEqual(resolved["color"], "#333333")
+		// No application mode is known, so both conditional values show.
+		assert.strictEqual(resolved["background"], "#111111 (light) / #222222 (dark)")
+		assert.strictEqual(resolved["color"], "#333333 (light) / #444444 (dark)")
 	})
 
 	it("requires no text for :empty", () => {
@@ -706,5 +709,90 @@ describe("VML round-4 reviewer fixes", () => {
 			resolvedDeclarations(button, rules, ancestorsOf(nodes, button))["color"],
 			"single",
 		)
+	})
+})
+
+describe("VML PR-640 review fixes", () => {
+	it("inherits custom properties from matching ancestor rules", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\tview { --brand: red; }\n\t\tbutton { color: var(--brand, blue); }\n\t}\n\tView {\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const target = nodes[0]?.children[0]?.children[0]
+		assert.ok(target)
+		const rules = collectRules(nodes, target)
+		const ancestors = ancestorsOf(nodes, target)
+		const resolved = resolvedDeclarations(
+			target,
+			rules,
+			ancestors,
+			collectVariables(nodes, target),
+		)
+		// UI2 inherits custom properties down the tree, so the View rule's
+		// --brand reaches the Button even though the rule does not match it.
+		assert.strictEqual(resolved["color"], "red")
+	})
+
+	it("keeps a nearer ancestor's custom property over an outer one", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\tView.outer { --brand: outer; }\n\t\tView.inner { --brand: inner; }\n\t\tbutton { color: var(--brand, blue); }\n\t}\n\tView {\n\t\tclass: outer\n\t\tView {\n\t\t\tclass: inner\n\t\t\tButton { id: target }\n\t\t}\n\t}\n}",
+		)
+		const target = nodes[0]?.children[0]?.children[0]?.children[0]
+		assert.ok(target)
+		const resolved = resolvedDeclarations(
+			target,
+			collectRules(nodes, target),
+			ancestorsOf(nodes, target),
+			collectVariables(nodes, target),
+		)
+		assert.strictEqual(resolved["color"], "inner")
+	})
+
+	it("keeps pseudo-classes on every selector component", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\tview:first-child button { color: ancestor; }\n\t\tview:last-child button { color: last; }\n\t\tbutton:first-child:last-child { color: double; }\n\t}\n\tView {\n\t\tButton { id: target }\n\t}\n\tView { id: other }\n}",
+		)
+		const target = nodes[0]?.children[0]?.children[0]
+		assert.ok(target)
+		const rules = collectRules(nodes, target)
+		const ancestors = ancestorsOf(nodes, target)
+		assert.deepStrictEqual(
+			matchingRules(target, rules, ancestors).map((rule) => rule.selector),
+			["view:first-child button", "button:first-child:last-child"],
+		)
+		// Two pseudo-classes outrank one, and the Button is both first and last.
+		assert.strictEqual(resolvedDeclarations(target, rules, ancestors)["color"], "double")
+	})
+
+	it("lists ancestor pseudo states as state-dependent instead of dropping them", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\tview:hover button { color: hovered; }\n\t}\n\tView {\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const target = nodes[0]?.children[0]?.children[0]
+		assert.ok(target)
+		const rules = collectRules(nodes, target)
+		const ancestors = ancestorsOf(nodes, target)
+		assert.deepStrictEqual(matchingRules(target, rules, ancestors), [])
+		const hover = hoverTextFor(target, rules, ancestors)
+		assert.ok(hover.includes("State-dependent rules (not applied here):"))
+		assert.ok(hover.includes("view:hover button"))
+	})
+
+	it("keeps light and dark theme variables conditional", () => {
+		const nodes = parseVml(
+			"light { @top: #333333; }\ndark { @top: #444444; }\nScreen {\n\tStyle {\n\t\tlight { @brand: #111111; }\n\t\tdark { @brand: #222222; }\n\t\tButton { background: @brand; color: @top; border-color: #abcdef; }\n\t}\n\tButton { id: target }\n}",
+		)
+		const target = nodes[0]?.children[0]
+		assert.ok(target)
+		const vars = collectVariables(nodes, target)
+		assert.strictEqual(vars.light["@brand"], "#111111")
+		assert.strictEqual(vars.dark["@brand"], "#222222")
+		const rules = collectRules(nodes, target)
+		const resolved = resolvedDeclarations(target, rules, ancestorsOf(nodes, target), vars)
+		assert.strictEqual(resolved["background"], "#111111 (light) / #222222 (dark)")
+		assert.strictEqual(resolved["color"], "#333333 (light) / #444444 (dark)")
+		// A mode-independent value stays single.
+		assert.strictEqual(resolved["border-color"], "#abcdef")
+		const hover = hoverTextFor(target, rules, ancestorsOf(nodes, target), vars)
+		assert.ok(hover.includes("#111111 (light) / #222222 (dark)"))
 	})
 })

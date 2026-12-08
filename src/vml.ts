@@ -23,12 +23,25 @@ export interface VmlNode {
 	endCol: number
 }
 
+export interface VmlPseudo {
+	/** Pseudo-class name without the colon (`hover`, `nth-child`). */
+	name: string
+	/** Functional argument (`2` for `:nth-child(2)`), or "" for plain pseudos. */
+	arg: string
+}
+
 export interface VmlSelectorPart {
 	kind: string
 	/** Without the leading `#` (`login` for `Button#login`). */
 	id: string
 	/** Dot-joined when the compound lists several classes (`primary.big`). */
 	className: string
+	/**
+	 * Pseudo-classes on this compound, in source order. UI2 stores and
+	 * evaluates them per selector part, so `view:first-child button` and
+	 * `button:first-child:last-child` are both representable.
+	 */
+	pseudos?: VmlPseudo[]
 }
 
 export interface VmlStyleRule {
@@ -37,13 +50,18 @@ export interface VmlStyleRule {
 	className: string
 	/** Without the leading `#` (`login` for `Button#login`), or "" when absent. */
 	id: string
-	/** Pseudo-class without the colon (`hover`), or "" when unconditional. */
+	/** Last pseudo-class of the target compound without the colon, or "". */
 	pseudo: string
 	/**
 	 * Functional pseudo-class argument (`2` for `:nth-child(2)`), or ""
 	 * for plain pseudo-classes and unconditional rules.
 	 */
 	pseudoArg: string
+	/**
+	 * Every pseudo-class of the target compound, in source order. `pseudo` /
+	 * `pseudoArg` keep the last one so older stored rules still read.
+	 */
+	pseudos?: VmlPseudo[]
 	/** Full selector header as written (`Screen Button#login.primary`), for hover. */
 	selector: string
 	/** Ancestor compounds for descendant selectors, outermost first. */
@@ -65,6 +83,21 @@ export interface VmlStyleRule {
 	declarations: Record<string, string>
 	/** Zero-based line of the rule header, for hover ranges. */
 	line: number
+}
+
+/**
+ * Variables scoped to one color mode by `light { … }` / `dark { … }` VSS
+ * theme blocks. UI2 keeps them in separate maps and selects one at runtime.
+ */
+export interface VmlThemeVariables {
+	light: Record<string, string>
+	dark: Record<string, string>
+}
+
+/** All variable scopes in effect for a block, mirroring UI2's Stylesheet maps. */
+export interface VmlVariables extends VmlThemeVariables {
+	/** Mode-agnostic `@var`/`--var` values. */
+	values: Record<string, string>
 }
 
 /**
@@ -334,13 +367,14 @@ function splitOutsideQuotes(text: string, separator: string): string[] {
 /** Parse one compound such as `Button#login.primary`, `.card`, `#login` or `*`. */
 function parseCompound(part: string): VmlSelectorPart | undefined {
 	if (part === "*") {
-		return { kind: "*", id: "", className: "" }
+		return { kind: "*", id: "", className: "", pseudos: [] }
 	}
 	const kindMatch = part.match(/^([A-Za-z_][A-Za-z0-9_]*)/)
 	const kind = kindMatch?.[1] ?? ""
 	let rest = kind ? part.slice(kind.length) : part
 	let id = ""
 	const classes: string[] = []
+	const pseudos: VmlPseudo[] = []
 	while (rest.length > 0) {
 		if (rest.startsWith("#")) {
 			if (id) {
@@ -359,14 +393,34 @@ function parseCompound(part: string): VmlSelectorPart | undefined {
 			}
 			classes.push(classMatch[1])
 			rest = rest.slice(classMatch[0].length)
+		} else if (rest.startsWith(":")) {
+			// A compound keeps every pseudo-class (`:first-child:last-child`),
+			// not just a trailing one. `::before`-style double colons are
+			// accepted like UI2's parser treats them.
+			const pseudoMatch = rest.match(/^::?([A-Za-z_-][A-Za-z0-9_-]*)/)
+			if (!pseudoMatch?.[1]) {
+				return undefined
+			}
+			const name = pseudoMatch[1]
+			rest = rest.slice(pseudoMatch[0].length)
+			let arg = ""
+			if (rest.startsWith("(")) {
+				const close = rest.indexOf(")")
+				if (close === -1) {
+					return undefined
+				}
+				arg = rest.slice(1, close).trim()
+				rest = rest.slice(close + 1)
+			}
+			pseudos.push({ name, arg })
 		} else {
 			return undefined
 		}
 	}
-	if (!kind && !id && classes.length === 0) {
+	if (!kind && !id && classes.length === 0 && pseudos.length === 0) {
 		return undefined
 	}
-	return { kind, id, className: classes.join(".") }
+	return { kind, id, className: classes.join("."), pseudos }
 }
 
 /** Split a `A, B` selector group on commas outside quotes and parens. */
@@ -414,6 +468,32 @@ function splitSelectorGroups(header: string): string[] {
 	return groups.map((group) => group.trim()).filter((group) => group.length > 0)
 }
 
+/** Split a selector on whitespace, keeping spaces inside `(…)` pseudo arguments. */
+function splitSelectorTokens(text: string): string[] {
+	const tokens: string[] = []
+	let current = ""
+	let depth = 0
+	for (const char of text) {
+		if (char === "(") {
+			depth++
+		} else if (char === ")" && depth > 0) {
+			depth--
+		}
+		if (/\s/.test(char) && depth === 0) {
+			if (current) {
+				tokens.push(current)
+				current = ""
+			}
+			continue
+		}
+		current += char
+	}
+	if (current) {
+		tokens.push(current)
+	}
+	return tokens
+}
+
 function parseSelectorHeader(header: string):
 	| {
 			kind: string
@@ -421,6 +501,7 @@ function parseSelectorHeader(header: string):
 			className: string
 			pseudo: string
 			pseudoArg: string
+			pseudos: VmlPseudo[]
 			ancestors: VmlSelectorPart[]
 			combinators: string[]
 			selector: string
@@ -433,32 +514,11 @@ function parseSelectorHeader(header: string):
 	if (!trimmed || /["'${}]/.test(trimmed)) {
 		return undefined
 	}
-	let withoutPseudo = trimmed
-	let pseudo = ""
-	let pseudoArg = ""
-	// A `key: value` prop has a space after the colon; a pseudo never does,
-	// and the base must still look like selector compounds.
-	const isPseudoBase = (base: string): boolean =>
-		base.length > 0 && !base.endsWith(":") && !/\s:\s/.test(trimmed)
-	const functionalMatch = trimmed.match(/^(.*):([A-Za-z_-]+)\(([^()]*)\)\s*$/)
-	if (functionalMatch?.[1] !== undefined && functionalMatch?.[2]) {
-		const base = (functionalMatch[1] ?? "").trim()
-		if (isPseudoBase(base)) {
-			withoutPseudo = base
-			pseudo = functionalMatch[2]
-			pseudoArg = (functionalMatch[3] ?? "").trim()
-		}
-	} else {
-		const pseudoMatch = trimmed.match(/^(.*):([A-Za-z_-]+)\s*$/)
-		if (pseudoMatch?.[1] !== undefined && pseudoMatch?.[2]) {
-			const base = (pseudoMatch[1] ?? "").trim()
-			if (isPseudoBase(base)) {
-				withoutPseudo = base
-				pseudo = pseudoMatch[2]
-			}
-		}
+	// A `key: value` prop has a space after the colon; a pseudo never does.
+	if (/\s:\s/.test(trimmed)) {
+		return undefined
 	}
-	const tokens = withoutPseudo.split(/\s+/).filter((token) => token.length > 0)
+	const tokens = splitSelectorTokens(trimmed)
 	if (tokens.length === 0) {
 		return undefined
 	}
@@ -494,12 +554,14 @@ function parseSelectorHeader(header: string):
 	if (!last) {
 		return undefined
 	}
+	const lastPseudo = last.pseudos?.[last.pseudos.length - 1]
 	return {
 		kind: last.kind,
 		id: last.id,
 		className: last.className,
-		pseudo,
-		pseudoArg,
+		pseudo: lastPseudo?.name ?? "",
+		pseudoArg: lastPseudo?.arg ?? "",
+		pseudos: last.pseudos ?? [],
 		ancestors: parts.slice(0, -1),
 		combinators: before.slice(1),
 		selector: trimmed,
@@ -773,6 +835,7 @@ function parseRule(
 				id: parsed.id,
 				pseudo: parsed.pseudo,
 				pseudoArg: parsed.pseudoArg,
+				pseudos: parsed.pseudos,
 				selector: parsed.selector,
 				ancestors: parsed.ancestors,
 				combinators: parsed.combinators,
@@ -834,6 +897,7 @@ function prefixRule(
 		kind: parent.kind,
 		id: parent.id,
 		className: parent.className,
+		pseudos: parent.pseudos,
 	}
 	return {
 		...rule,
@@ -847,16 +911,22 @@ function prefixRule(
 	}
 }
 
-/** Parse one block body into props, style rules and child blocks. */
+/** Parse one block body into props, style rules, child blocks and theme variables. */
 function parseBody(
 	full: string,
 	body: string,
 	bodyOffset: number,
 	styleMode = false,
-): { props: Record<string, string>; rules: VmlStyleRule[]; children: VmlNode[] } {
+): {
+	props: Record<string, string>
+	rules: VmlStyleRule[]
+	children: VmlNode[]
+	themeVars: VmlThemeVariables
+} {
 	const props: Record<string, string> = {}
 	const rules: VmlStyleRule[] = []
 	const children: VmlNode[] = []
+	const themeVars: VmlThemeVariables = { light: {}, dark: {} }
 	let index = 0
 	while (index < body.length) {
 		while (index < body.length && /\s/.test(body[index] ?? "")) {
@@ -879,14 +949,13 @@ function parseBody(
 			const inner = body.slice(braceOpen + 1, braceClose)
 			if (header === "light" || header === "dark") {
 				// VSS theme blocks hold only `@var`/`--var` definitions
-				// (anything else is rejected by the runtime parser). They
-				// land in the props map in document order so `varsFromProps`
-				// picks them up exactly like directly-authored variables;
-				// later definitions win, mirroring the cascade merge. The
-				// hover is theme-agnostic, so both themes feed one scope.
+				// (anything else is rejected by the runtime parser). Keep each
+				// mode in its own scope, like UI2's light_vars/dark_vars: the
+				// hover can then show both values instead of the last block
+				// winning in every mode.
 				for (const [key, value] of Object.entries(parseDeclarations(inner))) {
 					if ((key.startsWith("@") || key.startsWith("--")) && value !== "") {
-						props[key] = value
+						themeVars[header][key] = unquote(value)
 					}
 				}
 				index = braceClose + 1
@@ -990,7 +1059,7 @@ function parseBody(
 			index = newline === -1 ? body.length : newline + 1
 		}
 	}
-	return { props, rules, children }
+	return { props, rules, children, themeVars }
 }
 
 function appendEmbeddedRules(node: VmlNode, rules: VmlStyleRule[]): void {
@@ -1035,14 +1104,68 @@ function appendEmbeddedVars(node: VmlNode, vars: Record<string, string>): void {
 	node.props.__vars = JSON.stringify({ ...existing, ...vars })
 }
 
+/** Merge mode-scoped variables into a node's `__themeVars` JSON prop. */
+function appendEmbeddedThemeVars(node: VmlNode, themeVars: VmlThemeVariables): void {
+	if (Object.keys(themeVars.light).length === 0 && Object.keys(themeVars.dark).length === 0) {
+		return
+	}
+	let existing: VmlThemeVariables = { light: {}, dark: {} }
+	if (node.props.__themeVars) {
+		try {
+			const parsed = JSON.parse(node.props.__themeVars) as Partial<VmlThemeVariables>
+			existing = {
+				light: parsed.light ?? {},
+				dark: parsed.dark ?? {},
+			}
+		} catch {
+			existing = { light: {}, dark: {} }
+		}
+	}
+	node.props.__themeVars = JSON.stringify({
+		light: { ...existing.light, ...themeVars.light },
+		dark: { ...existing.dark, ...themeVars.dark },
+	})
+}
+
+/** Coerce stored pseudo data (older `__rules` JSON may lack it) to VmlPseudo[]. */
+function normalizePseudoList(value: unknown): VmlPseudo[] {
+	if (!Array.isArray(value)) {
+		return []
+	}
+	return value
+		.filter(
+			(entry): entry is VmlPseudo =>
+				typeof entry === "object" &&
+				entry !== null &&
+				typeof (entry as VmlPseudo).name === "string",
+		)
+		.map((entry) => ({
+			name: entry.name,
+			arg: typeof entry.arg === "string" ? entry.arg : "",
+		}))
+}
+
 /** Backfill rules read from `__rules` JSON that predate newer fields. */
 function normalizeRules(rules: VmlStyleRule[]): VmlStyleRule[] {
 	return rules.map((rule) => {
-		const ancestors = Array.isArray(rule.ancestors) ? rule.ancestors : []
+		const ancestors: VmlSelectorPart[] = Array.isArray(rule.ancestors)
+			? rule.ancestors.map((part) => ({
+					...part,
+					pseudos: normalizePseudoList(part.pseudos),
+				}))
+			: []
 		const combinators =
 			Array.isArray(rule.combinators) && rule.combinators.length === ancestors.length
 				? rule.combinators.map((entry) => (entry === ">" ? ">" : " "))
 				: ancestors.map(() => " ")
+		const pseudo = rule.pseudo ?? ""
+		const pseudoArg = typeof rule.pseudoArg === "string" ? rule.pseudoArg : ""
+		const pseudos =
+			Array.isArray(rule.pseudos) && rule.pseudos.length > 0
+				? normalizePseudoList(rule.pseudos)
+				: pseudo
+					? [{ name: pseudo, arg: pseudoArg }]
+					: []
 		if (
 			typeof rule.id === "string" &&
 			typeof rule.selector === "string" &&
@@ -1054,11 +1177,13 @@ function normalizeRules(rules: VmlStyleRule[]): VmlStyleRule[] {
 		) {
 			return {
 				...rule,
+				ancestors,
+				pseudos,
 				combinators,
 			}
 		}
 		const header =
-			`${rule.kind ?? ""}${typeof rule.id === "string" && rule.id ? `#${rule.id}` : ""}${rule.className ? `.${rule.className}` : ""}${rule.pseudo ? `:${rule.pseudo}` : ""}` ||
+			`${rule.kind ?? ""}${typeof rule.id === "string" && rule.id ? `#${rule.id}` : ""}${rule.className ? `.${rule.className}` : ""}${pseudo ? `:${pseudo}` : ""}` ||
 			"*"
 		const parsed = parseSelectorHeader(header)
 		// Prefer stored ancestors (they already encode descendant steps);
@@ -1070,8 +1195,9 @@ function normalizeRules(rules: VmlStyleRule[]): VmlStyleRule[] {
 			kind: rule.kind ?? "",
 			className: rule.className ?? "",
 			id: typeof rule.id === "string" ? rule.id : "",
-			pseudo: rule.pseudo ?? "",
-			pseudoArg: typeof rule.pseudoArg === "string" ? rule.pseudoArg : "",
+			pseudo,
+			pseudoArg,
+			pseudos: pseudos.length > 0 ? pseudos : (parsed?.pseudos ?? []),
 			selector: typeof rule.selector === "string" ? rule.selector : header,
 			ancestors: finalAncestors,
 			combinators: finalCombinators,
@@ -1121,6 +1247,10 @@ function parseBlock(
 	}
 	const embedded: VmlStyleRule[] = [...parsed.rules]
 	const embeddedVars: Record<string, string> = varsFromProps(parsed.props)
+	const embeddedThemeVars: VmlThemeVariables = {
+		light: { ...parsed.themeVars.light },
+		dark: { ...parsed.themeVars.dark },
+	}
 	for (const child of parsed.children) {
 		if (child.kind === "Style") {
 			if (child.props.__rules) {
@@ -1142,6 +1272,15 @@ function parseBlock(
 					// Malformed embedded variables never break the hover.
 				}
 			}
+			if (child.props.__themeVars) {
+				try {
+					const theme = JSON.parse(child.props.__themeVars) as Partial<VmlThemeVariables>
+					Object.assign(embeddedThemeVars.light, theme.light ?? {})
+					Object.assign(embeddedThemeVars.dark, theme.dark ?? {})
+				} catch {
+					// Malformed embedded theme variables never break the hover.
+				}
+			}
 			// A `Style` child's own `@var` props (kept alongside `__vars`).
 			Object.assign(embeddedVars, varsFromProps(child.props))
 		}
@@ -1152,6 +1291,7 @@ function parseBlock(
 	if (Object.keys(embeddedVars).length > 0) {
 		node.props.__vars = JSON.stringify(embeddedVars)
 	}
+	appendEmbeddedThemeVars(node, embeddedThemeVars)
 	return node
 }
 
@@ -1161,6 +1301,7 @@ export function parseVml(text: string): VmlNode[] {
 	const nodes: VmlNode[] = []
 	const globals: VmlStyleRule[] = []
 	const globalVars: Record<string, string> = {}
+	const globalThemeVars: VmlThemeVariables = { light: {}, dark: {} }
 	let index = 0
 	while (index < clean.length) {
 		while (index < clean.length && /\s/.test(clean[index] ?? "")) {
@@ -1191,11 +1332,11 @@ export function parseVml(text: string): VmlNode[] {
 		}
 		const inner = clean.slice(braceOpen + 1, braceClose)
 		if (header === "light" || header === "dark") {
-			// Top-level VSS theme variables feed every block, in document
-			// order like the other globals.
+			// Top-level VSS theme variables feed every block, kept per mode
+			// so dark values no longer overwrite light ones.
 			for (const [key, value] of Object.entries(parseDeclarations(inner))) {
 				if ((key.startsWith("@") || key.startsWith("--")) && value !== "") {
-					globalVars[key] = unquote(value)
+					globalThemeVars[header][key] = unquote(value)
 				}
 			}
 			index = braceClose + 1
@@ -1224,6 +1365,14 @@ export function parseVml(text: string): VmlNode[] {
 	if (Object.keys(globalVars).length > 0) {
 		for (const node of nodes) {
 			appendEmbeddedVars(node, globalVars)
+		}
+	}
+	if (
+		Object.keys(globalThemeVars.light).length > 0 ||
+		Object.keys(globalThemeVars.dark).length > 0
+	) {
+		for (const node of nodes) {
+			appendEmbeddedThemeVars(node, globalThemeVars)
 		}
 	}
 	return nodes
@@ -1290,31 +1439,58 @@ export function ancestorsOf(nodes: VmlNode[], target: VmlNode): VmlNode[] {
 	return []
 }
 
-/** `@var` values in scope for a tree (ancestor chain plus own, inner wins). */
-export function collectVariables(nodes: VmlNode[], target?: VmlNode): Record<string, string> {
-	const ownVars = (node: VmlNode): Record<string, string> => {
-		const merged = varsFromProps(node.props)
-		if (node.props.__vars) {
-			try {
-				Object.assign(merged, JSON.parse(node.props.__vars) as Record<string, string>)
-			} catch {
-				// Malformed variables never break the hover.
-			}
+/** `@var`/`--var` values authored on a node itself (props plus embedded). */
+function authoredVariables(node: VmlNode): Record<string, string> {
+	const merged = varsFromProps(node.props)
+	if (node.props.__vars) {
+		try {
+			Object.assign(merged, JSON.parse(node.props.__vars) as Record<string, string>)
+		} catch {
+			// Malformed variables never break the hover.
 		}
-		return merged
+	}
+	return merged
+}
+
+/** Mode-scoped variables authored on a node (`light`/`dark` theme blocks). */
+function authoredThemeVariables(node: VmlNode): VmlThemeVariables {
+	const theme: VmlThemeVariables = { light: {}, dark: {} }
+	if (!node.props.__themeVars) {
+		return theme
+	}
+	try {
+		const parsed = JSON.parse(node.props.__themeVars) as Partial<VmlThemeVariables>
+		Object.assign(theme.light, parsed.light ?? {})
+		Object.assign(theme.dark, parsed.dark ?? {})
+	} catch {
+		// Malformed theme variables never break the hover.
+	}
+	return theme
+}
+
+/** All variable scopes in effect for a tree (ancestor chain plus own, inner wins). */
+export function collectVariables(nodes: VmlNode[], target?: VmlNode): VmlVariables {
+	const ownVars = (node: VmlNode): VmlVariables => ({
+		values: authoredVariables(node),
+		...authoredThemeVariables(node),
+	})
+	const merge = (into: VmlVariables, from: VmlVariables): void => {
+		Object.assign(into.values, from.values)
+		Object.assign(into.light, from.light)
+		Object.assign(into.dark, from.dark)
 	}
 	if (target) {
 		const path = ancestorsOf(nodes, target)
-		const merged: Record<string, string> = {}
+		const merged: VmlVariables = { values: {}, light: {}, dark: {} }
 		for (const ancestor of path) {
-			Object.assign(merged, ownVars(ancestor))
+			merge(merged, ownVars(ancestor))
 		}
-		Object.assign(merged, ownVars(target))
+		merge(merged, ownVars(target))
 		return merged
 	}
-	const merged: Record<string, string> = {}
+	const merged: VmlVariables = { values: {}, light: {}, dark: {} }
 	const visit = (node: VmlNode): void => {
-		Object.assign(merged, ownVars(node))
+		merge(merged, ownVars(node))
 		for (const child of node.children) {
 			visit(child)
 		}
@@ -1428,16 +1604,53 @@ function partMatches(part: VmlSelectorPart, kind: string, classes: string[], id:
 	return true
 }
 
-/** Kind, id and (all) classes match; pseudo-classes are checked separately. */
-function selectorMatches(rule: VmlStyleRule, node: VmlNode, ancestors: VmlNode[] = []): boolean {
-	if (
-		!partMatches(
-			{ kind: rule.kind, id: rule.id, className: rule.className },
-			elementKindForTag(node.kind),
-			nodeClasses(node),
-			nodeId(node),
-		)
-	) {
+/** Pseudo-classes of a rule's target compound (older stored rules carry one). */
+function targetPseudos(rule: VmlStyleRule): VmlPseudo[] {
+	if (Array.isArray(rule.pseudos) && rule.pseudos.length > 0) {
+		return rule.pseudos
+	}
+	if (rule.pseudo) {
+		return [{ name: rule.pseudo, arg: rule.pseudoArg }]
+	}
+	return []
+}
+
+/**
+ * Kind, id and classes match. With `includePseudos`, every pseudo-class on
+ * every selector part must also hold statically, evaluated against the
+ * element that part matched (ancestor pseudos use that ancestor's own
+ * sibling position, like UI2's StyleAncestor snapshots).
+ */
+function selectorMatches(
+	rule: VmlStyleRule,
+	node: VmlNode,
+	ancestors: VmlNode[] = [],
+	includePseudos = false,
+): boolean {
+	const partOk = (
+		part: VmlSelectorPart,
+		matched: VmlNode,
+		matchedAncestors: VmlNode[],
+	): boolean => {
+		if (
+			!partMatches(
+				part,
+				elementKindForTag(matched.kind),
+				nodeClasses(matched),
+				nodeId(matched),
+			)
+		) {
+			return false
+		}
+		return !includePseudos || partPseudosMatch(part, matched, matchedAncestors)
+	}
+	const targetPart: VmlSelectorPart = {
+		kind: rule.kind,
+		id: rule.id,
+		className: rule.className,
+		pseudos: targetPseudos(rule),
+	}
+	if (!partOk(targetPart, node, ancestors)) {
 		return false
 	}
 	if (rule.ancestors.length === 0) {
@@ -1450,12 +1663,7 @@ function selectorMatches(rule: VmlStyleRule, node: VmlNode, ancestors: VmlNode[]
 	// Match the ancestor chain backwards from the target: a child `>`
 	// combinator requires the immediately preceding element, while a space
 	// matches any earlier ancestor in order.
-	const chain = ancestors.map((ancestor) => ({
-		kind: elementKindForTag(ancestor.kind),
-		classes: nodeClasses(ancestor),
-		id: nodeId(ancestor),
-	}))
-	let pos = chain.length - 1
+	let pos = ancestors.length - 1
 	for (let step = rule.ancestors.length - 1; step >= 0; step--) {
 		const wanted = rule.ancestors[step]
 		if (!wanted) {
@@ -1465,16 +1673,16 @@ function selectorMatches(rule: VmlStyleRule, node: VmlNode, ancestors: VmlNode[]
 			if (pos < 0) {
 				return false
 			}
-			const entry = chain[pos]
-			if (!entry || !partMatches(wanted, entry.kind, entry.classes, entry.id)) {
+			const matched = ancestors[pos]
+			if (!matched || !partOk(wanted, matched, ancestors.slice(0, pos))) {
 				return false
 			}
 			pos--
 		} else {
 			let found = -1
 			for (let cursor = pos; cursor >= 0; cursor--) {
-				const entry = chain[cursor]
-				if (entry && partMatches(wanted, entry.kind, entry.classes, entry.id)) {
+				const matched = ancestors[cursor]
+				if (matched && partOk(wanted, matched, ancestors.slice(0, cursor))) {
 					found = cursor
 					break
 				}
@@ -1533,12 +1741,17 @@ function matchesNth(argument: string, position: number): boolean {
 }
 
 /**
- * Check a structural pseudo-class against the tree. Siblings come from the
+ * Check one structural pseudo-class against the tree. Siblings come from the
  * parent's children (identity, `Style` blocks excluded since they never
  * render); a top-level node defaults to index 0 of 1.
  */
-function structuralPseudoMatches(rule: VmlStyleRule, node: VmlNode, ancestors: VmlNode[]): boolean {
-	const pseudo = rule.pseudo.toLowerCase()
+function structuralPseudoMatches(
+	pseudoName: string,
+	pseudoArg: string,
+	node: VmlNode,
+	ancestors: VmlNode[],
+): boolean {
+	const pseudo = pseudoName.toLowerCase()
 	if (pseudo === "empty") {
 		// UI2 requires both no children and no text.
 		const rendered = node.children.filter((child) => child.kind !== "Style")
@@ -1560,21 +1773,36 @@ function structuralPseudoMatches(rule: VmlStyleRule, node: VmlNode, ancestors: V
 		case "only-child":
 			return siblings.length === 1
 		case "nth-child":
-			return matchesNth(rule.pseudoArg, position)
+			return matchesNth(pseudoArg, position)
 		default:
 			return false
 	}
 }
 
-/** Pseudo-classes decidable from the tree match when they hold; dynamic ones never match statically. */
-function staticPseudoMatches(rule: VmlStyleRule, node: VmlNode, ancestors: VmlNode[]): boolean {
-	if (!rule.pseudo) {
-		return true
+/**
+ * Every pseudo-class of one compound holds statically. Dynamic states
+ * (`:hover`, …) never do, so a rule carrying one is reported as
+ * state-dependent instead of applied.
+ */
+function partPseudosMatch(part: VmlSelectorPart, node: VmlNode, ancestors: VmlNode[]): boolean {
+	for (const pseudo of part.pseudos ?? []) {
+		if (
+			!isStructuralPseudo(pseudo.name) ||
+			!structuralPseudoMatches(pseudo.name, pseudo.arg, node, ancestors)
+		) {
+			return false
+		}
 	}
-	if (!isStructuralPseudo(rule.pseudo)) {
-		return false
-	}
-	return structuralPseudoMatches(rule, node, ancestors)
+	return true
+}
+
+/** True when any selector part carries a pseudo the hover cannot decide statically. */
+function hasDynamicPseudo(rule: VmlStyleRule): boolean {
+	const pseudos = [
+		...rule.ancestors.flatMap((part) => part.pseudos ?? []),
+		...targetPseudos(rule),
+	]
+	return pseudos.some((pseudo) => !isStructuralPseudo(pseudo.name))
 }
 
 /**
@@ -1593,20 +1821,22 @@ function specificity(rule: VmlStyleRule): number {
 	let types = 0
 	const parts: VmlSelectorPart[] = [
 		...rule.ancestors,
-		{ kind: rule.kind, id: rule.id, className: rule.className },
+		{
+			kind: rule.kind,
+			id: rule.id,
+			className: rule.className,
+			pseudos: targetPseudos(rule),
+		},
 	]
 	for (const part of parts) {
 		if (part.id) {
 			ids++
 		}
-		classish += countClasses(part.className)
+		// Classes and pseudo-classes count on every part, like UI2.
+		classish += countClasses(part.className) + (part.pseudos?.length ?? 0)
 		if (part.kind && part.kind !== "*") {
 			types++
 		}
-	}
-	// A pseudo-class counts like a class.
-	if (rule.pseudo) {
-		classish++
 	}
 	return ids * 1000000 + classish * 1000 + types
 }
@@ -1624,12 +1854,7 @@ export function matchingRules(
 	ancestors: VmlNode[] = [],
 ): VmlStyleRule[] {
 	return normalizeRules(rules)
-		.filter(
-			(rule) =>
-				!rule.condition &&
-				selectorMatches(rule, node, ancestors) &&
-				staticPseudoMatches(rule, node, ancestors),
-		)
+		.filter((rule) => !rule.condition && selectorMatches(rule, node, ancestors, true))
 		.sort((a, b) => specificity(a) - specificity(b))
 }
 
@@ -1892,63 +2117,125 @@ function inlineCssValue(prop: string, raw: string, vars: Record<string, string>)
  * Merged declarations for a block: sheet rules in cascade order, then the
  * `style` attribute, then individual inline props (most specific wins).
  * `@var` definitions never appear as applied style; references to them
- * resolve to the scoped value UI2 applies.
+ * resolve to the scoped value UI2 applies. Theme-scoped variables resolve
+ * per mode; when no application mode is known a value that differs between
+ * light and dark is reported with both.
  */
 export function resolvedDeclarations(
 	node: VmlNode,
 	rules: VmlStyleRule[],
 	ancestors: VmlNode[] = [],
-	variables: Record<string, string> = {},
+	variables: VmlVariables = { values: {}, light: {}, dark: {} },
 ): Record<string, string> {
-	const merged: Record<string, string> = {}
-	const matched = matchingRules(node, normalizeRules(rules), ancestors)
-	const vars: Record<string, string> = { ...variables }
-	for (const rule of matched) {
-		for (const [key, value] of Object.entries(rule.declarations)) {
-			if (key.startsWith("@") || key.startsWith("--")) {
-				vars[key] = resolveValue(unquote(value), vars)
-				if (key.startsWith("@") && !key.startsWith("@@")) {
-					vars[key.slice(1)] = vars[key] ?? ""
+	const normalized = normalizeRules(rules)
+	const matched = matchingRules(node, normalized, ancestors)
+	const resolveWith = (scoped: Record<string, string>): Record<string, string> => {
+		const merged: Record<string, string> = {}
+		const vars: Record<string, string> = { ...scoped }
+		// Custom properties inherit down the tree: a rule matching an ancestor
+		// contributes its `--var` declarations to the hovered node even though it
+		// does not match the node itself. Walk outermost first so nearer
+		// ancestors win, then restore the node's own authored values: a value on
+		// the element always beats an inherited one.
+		for (let index = 0; index < ancestors.length; index++) {
+			const ancestor = ancestors[index]
+			if (!ancestor) {
+				continue
+			}
+			for (const rule of matchingRules(ancestor, normalized, ancestors.slice(0, index))) {
+				for (const [key, value] of Object.entries(rule.declarations)) {
+					if (key.startsWith("--")) {
+						vars[key] = resolveValue(unquote(value), vars)
+					}
 				}
 			}
 		}
-	}
-	for (const rule of matched) {
-		for (const [key, value] of Object.entries(rule.declarations)) {
-			if (key.startsWith("@") || key.startsWith("--")) {
+		// Only custom properties are restored: a `--var` on the element beats an
+		// inherited one, while theme-scoped `@var`s outrank plain authored values.
+		for (const [key, value] of Object.entries(authoredVariables(node))) {
+			if (key.startsWith("--")) {
+				vars[key] = value
+			}
+		}
+		for (const rule of matched) {
+			for (const [key, value] of Object.entries(rule.declarations)) {
+				if (key.startsWith("@") || key.startsWith("--")) {
+					vars[key] = resolveValue(unquote(value), vars)
+					if (key.startsWith("@") && !key.startsWith("@@")) {
+						vars[key.slice(1)] = vars[key] ?? ""
+					}
+				}
+			}
+		}
+		for (const rule of matched) {
+			for (const [key, value] of Object.entries(rule.declarations)) {
+				if (key.startsWith("@") || key.startsWith("--")) {
+					continue
+				}
+				// Layout-owned and unknown properties never apply at runtime.
+				if (!appliedStylesheetProperties.has(key.toLowerCase())) {
+					continue
+				}
+				merged[key] = resolveValue(value, vars)
+			}
+		}
+		if (node.props["style"] !== undefined) {
+			const style = parseStyleAttribute(node.props["style"] ?? "")
+			for (const [key, value] of Object.entries(style)) {
+				if (key.startsWith("@") || key.startsWith("--")) {
+					vars[key] = resolveValue(value, vars)
+					continue
+				}
+				merged[key] = resolveValue(value, vars)
+			}
+		}
+		for (const [prop, raw] of Object.entries(node.props)) {
+			if (
+				prop === "__rules" ||
+				prop === "__vars" ||
+				prop === "__themeVars" ||
+				prop === "style" ||
+				prop.startsWith("@") ||
+				prop.startsWith("--")
+			) {
 				continue
 			}
-			// Layout-owned and unknown properties never apply at runtime.
-			if (!appliedStylesheetProperties.has(key.toLowerCase())) {
-				continue
+			const css = inlineCssProperty(prop)
+			if (css !== undefined) {
+				merged[css] = inlineCssValue(prop, raw, vars)
 			}
-			merged[key] = resolveValue(value, vars)
 		}
+		return merged
 	}
-	if (node.props["style"] !== undefined) {
-		const style = parseStyleAttribute(node.props["style"] ?? "")
-		for (const [key, value] of Object.entries(style)) {
-			if (key.startsWith("@") || key.startsWith("--")) {
-				vars[key] = resolveValue(value, vars)
-				continue
-			}
-			merged[key] = resolveValue(value, vars)
-		}
+	const hasThemes =
+		Object.keys(variables.light).length > 0 || Object.keys(variables.dark).length > 0
+	if (!hasThemes) {
+		return resolveWith(variables.values)
 	}
-	for (const [prop, raw] of Object.entries(node.props)) {
-		if (
-			prop === "__rules" ||
-			prop === "__vars" ||
-			prop === "style" ||
-			prop.startsWith("@") ||
-			prop.startsWith("--")
-		) {
-			continue
-		}
-		const css = inlineCssProperty(prop)
-		if (css !== undefined) {
-			merged[css] = inlineCssValue(prop, raw, vars)
-		}
+	// UI2 picks one mode at runtime (`StyleMatchEnv.dark`); a hover has no
+	// application mode, so resolve both and show each conditional value.
+	return mergeThemedValues(
+		resolveWith({ ...variables.values, ...variables.light }),
+		resolveWith({ ...variables.values, ...variables.dark }),
+	)
+}
+
+/**
+ * Combine per-mode resolutions for display: a value equal in both modes is
+ * shown once, a differing one keeps both with its condition.
+ */
+function mergeThemedValues(
+	light: Record<string, string>,
+	dark: Record<string, string>,
+): Record<string, string> {
+	const merged: Record<string, string> = {}
+	for (const key of new Set([...Object.keys(light), ...Object.keys(dark)])) {
+		const lightValue = light[key]
+		const darkValue = dark[key]
+		merged[key] =
+			lightValue === darkValue
+				? (lightValue ?? "")
+				: `${lightValue ?? ""} (light) / ${darkValue ?? ""} (dark)`
 	}
 	return merged
 }
@@ -2057,7 +2344,7 @@ export function hoverTextFor(
 	node: VmlNode,
 	rules: VmlStyleRule[],
 	ancestors: VmlNode[] = [],
-	variables: Record<string, string> = {},
+	variables: VmlVariables = { values: {}, light: {}, dark: {} },
 ): string {
 	const lines: string[] = []
 	const id = node.props["id"] ? ` id \`${unquote(node.props["id"] ?? "")}\`` : ""
@@ -2067,10 +2354,7 @@ export function hoverTextFor(
 	const normalized = normalizeRules(rules)
 	// Dynamic pseudo-classes (`:hover`, …) apply only while that state holds.
 	const stateDependent = normalized.filter(
-		(rule) =>
-			rule.pseudo &&
-			!isStructuralPseudo(rule.pseudo) &&
-			selectorMatches(rule, node, ancestors),
+		(rule) => hasDynamicPseudo(rule) && selectorMatches(rule, node, ancestors),
 	)
 	// Conditional (`@media`/`@container`) rules whose base selector matches
 	// but whose query is not evaluated statically.
