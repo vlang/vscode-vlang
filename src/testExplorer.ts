@@ -31,6 +31,14 @@ function fileItemId(filePath: string): string {
 	return `${filePrefix}${filePath}`
 }
 
+/** The name a debug session for a test file is launched with.
+ *
+ * Shared by the launch configuration and the wait, so the two cannot drift.
+ */
+function debugSessionName(filePath: string): string {
+	return `Debug ${path.basename(filePath)}`
+}
+
 /** The V tests in a workspace, shown in the Test Explorer.
  *
  * A test is a `test_`-prefixed function in a `_test.v` file. There is no test
@@ -412,20 +420,25 @@ export class VTestExplorer implements vscode.Disposable {
 			const environment = nameFilter
 				? [{ name: "VTEST_ONLY_FN", value: nameFilter }]
 				: undefined
+			// The wait is set up before the launch: the session's start event can
+			// fire while `startDebugging` is still resolving.
+			const waiting = this.waitForDebugSession(filePath, token)
 			const launched = await vscode.debug.startDebugging(folder, {
 				type: "v",
 				request: "launch",
-				name: `Debug ${path.basename(filePath)}`,
+				name: debugSessionName(filePath),
 				program: filePath,
 				...(environment ? { environment } : {}),
 			})
 			if (!launched) {
+				waiting.dispose()
 				for (const item of items) {
 					run.errored(item, new vscode.TestMessage("Could not start the debug session."))
 				}
 				continue
 			}
-			await this.waitForDebugSession(filePath, token)
+			await waiting.done
+			waiting.dispose()
 			if (token.isCancellationRequested) {
 				for (const item of items) {
 					run.skipped(item)
@@ -444,28 +457,57 @@ export class VTestExplorer implements vscode.Disposable {
 		run.end()
 	}
 
-	/** Wait until the debug session for a file ends or the run is cancelled. */
-	private waitForDebugSession(filePath: string, token: vscode.CancellationToken): Promise<void> {
-		return new Promise((resolve) => {
-			const done = (disposable: vscode.Disposable) => {
-				disposable.dispose()
-				resolve()
-			}
-			const term = vscode.debug.onDidTerminateDebugSession((session) => {
-				const program = (session.configuration as { program?: string } | undefined)?.program
-				if (program === filePath) done(term)
-			})
-			if (token.isCancellationRequested) {
-				void vscode.debug.stopDebugging()
-				done(term)
-				return
-			}
-			const cancel = token.onCancellationRequested(() => {
-				void vscode.debug.stopDebugging()
-				cancel.dispose()
-				done(term)
-			})
+	/** Wait until the debug session for a file ends or the run is cancelled.
+	 *
+	 * The session is tracked by id, not by `configuration.program`: the V debug
+	 * provider compiles the test file and both launch branches replace
+	 * `program` with the temporary binary, so the source path in the launch
+	 * request never appears in the resolved configuration. The name survives
+	 * resolution and ties the started session to this wait; a session that
+	 * terminates before the caller awaits is recorded as terminated instead of
+	 * being missed.
+	 */
+	private waitForDebugSession(
+		filePath: string,
+		token: vscode.CancellationToken,
+	): { done: Promise<void>; dispose(): void } {
+		const name = debugSessionName(filePath)
+		let targetId: string | undefined
+		let terminated = false
+		let settled = false
+		let resolveDone: () => void = () => {}
+		const done = new Promise<void>((resolve) => (resolveDone = resolve))
+		const settle = () => {
+			if (settled) return
+			settled = true
+			resolveDone()
+		}
+		const start = vscode.debug.onDidStartDebugSession((session) => {
+			if (targetId !== undefined || session.name !== name) return
+			targetId = session.id
+			if (terminated) settle()
 		})
+		const terminate = vscode.debug.onDidTerminateDebugSession((session) => {
+			if (targetId === undefined && session.name === name) targetId = session.id
+			if (session.id === targetId) {
+				terminated = true
+				settle()
+			}
+		})
+		const cancel = token.onCancellationRequested(() => {
+			void vscode.debug.stopDebugging()
+			settle()
+		})
+		const dispose = () => {
+			start.dispose()
+			terminate.dispose()
+			cancel.dispose()
+		}
+		if (token.isCancellationRequested) {
+			void vscode.debug.stopDebugging()
+			settle()
+		}
+		return { done, dispose }
 	}
 
 	/** Run the selected tests with coverage instrumentation.

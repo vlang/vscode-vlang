@@ -30,6 +30,39 @@ type StatusBarItem = {
 	hide(): void
 	dispose(): void
 }
+type Disposable = { dispose(): void }
+type TextDocumentLike = {
+	uri: { fsPath: string; scheme: string; toString(): string }
+	languageId: string
+	fileName?: string
+	getText?(): string
+}
+type DebugSessionLike = {
+	id: string
+	name: string
+	configuration: Record<string, unknown>
+}
+type Listener<T> = (event: T) => unknown
+
+/** A test-side event: tests fire it, the extension registers listeners on it. */
+function event<T>() {
+	const listeners: Listener<T>[] = []
+	return {
+		listeners,
+		event(listener: Listener<T>): Disposable {
+			listeners.push(listener)
+			return {
+				dispose() {
+					const index = listeners.indexOf(listener)
+					if (index >= 0) listeners.splice(index, 1)
+				},
+			}
+		},
+		fire(value: T): void {
+			for (const listener of [...listeners]) listener(value)
+		},
+	}
+}
 
 type RangeShape = {
 	start: { line: number; character: number }
@@ -50,9 +83,24 @@ export const state = {
 	codeLenses: [] as CodeLensProvider[],
 	formattingProviders: [] as FormattingProvider[],
 	statusBarItems: [] as StatusBarItem[],
+	diagnosticCollections: [] as Map<string, unknown>[],
 	promptResponse: "Later" as string | undefined,
 	prompts: 0,
 	updates: [] as string[],
+}
+
+/** Workspace events the extension subscribes to; tests fire them. */
+export const workspaceEvents = {
+	open: event<TextDocumentLike>(),
+	change: event<{ document: TextDocumentLike }>(),
+	save: event<TextDocumentLike>(),
+	close: event<TextDocumentLike>(),
+}
+
+/** Debug session events; tests fire them to drive a launched session. */
+export const debugEvents = {
+	start: event<DebugSessionLike>(),
+	terminate: event<DebugSessionLike>(),
 }
 
 export function resetVscode(): void {
@@ -66,9 +114,13 @@ export function resetVscode(): void {
 	state.codeLenses.length = 0
 	state.formattingProviders.length = 0
 	state.statusBarItems.length = 0
+	state.diagnosticCollections.length = 0
 	state.promptResponse = "Later"
 	state.prompts = 0
 	state.updates.length = 0
+	for (const events of Object.values(workspaceEvents)) events.listeners.length = 0
+	for (const events of Object.values(debugEvents)) events.listeners.length = 0
+	workspace.textDocuments.length = 0
 	workspace.isTrusted = true
 	window.activeTextEditor = undefined
 	workspace.workspaceFolders = undefined
@@ -145,11 +197,32 @@ export const commands = {
 export const workspace = {
 	isTrusted: true,
 	workspaceFolders: undefined as { uri: ReturnType<typeof Uri.file> }[] | undefined,
-	textDocuments: [] as unknown[],
+	textDocuments: [] as TextDocumentLike[],
 	getWorkspaceFolder(_uri: unknown) {
 		return undefined
 	},
 	onDidGrantWorkspaceTrust(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidOpenTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.open.event(callback)
+	},
+	onDidChangeTextDocument(callback: Listener<{ document: TextDocumentLike }>) {
+		return workspaceEvents.change.event(callback)
+	},
+	onDidSaveTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.save.event(callback)
+	},
+	onDidCloseTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.close.event(callback)
+	},
+	onDidChangeWorkspaceFolders(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidCreateFiles(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidDeleteFiles(_callback: () => void) {
 		return { dispose() {} }
 	},
 	onDidChangeConfiguration(
@@ -206,6 +279,22 @@ export const FoldingRange = class {
 export const FoldingRangeKind = { Comment: 1, Imports: 2 }
 
 export const languages = {
+	createDiagnosticCollection(_name?: string) {
+		const entries = new Map<string, unknown>()
+		state.diagnosticCollections.push(entries)
+		return {
+			set(uri: { toString(): string }, diagnostics: unknown) {
+				entries.set(uri.toString(), diagnostics)
+			},
+			delete(uri: { toString(): string }) {
+				entries.delete(uri.toString())
+			},
+			clear() {
+				entries.clear()
+			},
+			dispose() {},
+		}
+	},
 	registerFoldingRangeProvider(_selector: unknown, provider: FoldingProvider) {
 		state.foldingRanges.push(provider)
 		return { dispose: () => undefined }
@@ -245,6 +334,38 @@ export const Range = class {
 }
 
 export const StatusBarAlignment = { Left: 1, Right: 2 }
+
+export const TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 }
+
+export const debug = {
+	onDidStartDebugSession(callback: Listener<DebugSessionLike>) {
+		return debugEvents.start.event(callback)
+	},
+	onDidTerminateDebugSession(callback: Listener<DebugSessionLike>) {
+		return debugEvents.terminate.event(callback)
+	},
+	async startDebugging() {
+		return true
+	},
+	async stopDebugging(): Promise<void> {},
+}
+
+export const tests = {
+	createTestController(_id: string, _label: string) {
+		const items: unknown[] = []
+		return {
+			items,
+			createRunProfile() {},
+			createTestItem() {
+				return {}
+			},
+			createTestRun() {
+				return {}
+			},
+			dispose() {},
+		}
+	},
+}
 
 export const window = {
 	activeTextEditor: undefined as

@@ -2,11 +2,28 @@ import * as vscode from "vscode"
 import { CompilerWorker, getCompilerWorker } from "./compiler/worker"
 import { dedupeDiagnostics } from "./diagnosticsMerge"
 
+/** Whether the compiler can check a document.
+ *
+ * The compiler and its mirror work on filesystem paths, so only V source in a
+ * real file is checkable. A non-file document (untitled buffer, `git` diff)
+ * has no root to mirror: handing it to the worker would make the worker copy
+ * an arbitrary parent directory. Those documents stay with VLS, and any
+ * compiler diagnostics left for them are cleared instead.
+ */
+function isCheckableDocument(document: vscode.TextDocument): boolean {
+	return document.languageId === "v" && document.uri.scheme === "file"
+}
+
 export class CompilerDiagnosticsController {
 	private collection: vscode.DiagnosticCollection
 	private worker: CompilerWorker
 	private debounceTimers = new Map<string, NodeJS.Timeout>()
 	private shouldRun: () => boolean
+	/** Per-document check generation: a completion only publishes when it is
+	 * still the newest check for its document. Older checks for the same
+	 * document can finish after newer ones and would otherwise overwrite the
+	 * current result with a stale one. */
+	private generations = new Map<string, number>()
 
 	constructor(worker?: CompilerWorker, shouldRun?: () => boolean) {
 		this.worker = worker ?? getCompilerWorker()
@@ -17,16 +34,21 @@ export class CompilerDiagnosticsController {
 	activate(context: vscode.ExtensionContext): void {
 		context.subscriptions.push(this.collection)
 		context.subscriptions.push(
-			vscode.workspace.onDidOpenTextDocument((doc) => this.schedule(doc.uri)),
+			vscode.workspace.onDidOpenTextDocument((doc) => this.schedule(doc)),
 		)
 		context.subscriptions.push(
-			vscode.workspace.onDidChangeTextDocument((e) => this.schedule(e.document.uri)),
+			vscode.workspace.onDidChangeTextDocument((e) => this.schedule(e.document)),
 		)
 		context.subscriptions.push(
-			vscode.workspace.onDidSaveTextDocument((doc) => void this.checkNowAsync(doc.uri)),
+			vscode.workspace.onDidSaveTextDocument((doc) => {
+				if (isCheckableDocument(doc)) void this.checkNowAsync(doc.uri)
+			}),
 		)
 		context.subscriptions.push(
-			vscode.workspace.onDidCloseTextDocument((doc) => this.collection.delete(doc.uri)),
+			vscode.workspace.onDidCloseTextDocument((doc) => {
+				this.invalidate(doc.uri)
+				this.collection.delete(doc.uri)
+			}),
 		)
 		context.subscriptions.push(
 			vscode.workspace.onDidChangeConfiguration((e) => {
@@ -39,7 +61,7 @@ export class CompilerDiagnosticsController {
 				) {
 					this.worker.invalidate()
 					for (const doc of vscode.workspace.textDocuments) {
-						if (doc.languageId === "v") this.schedule(doc.uri)
+						if (isCheckableDocument(doc)) this.schedule(doc)
 					}
 					if (!this.shouldRun()) this.collection.clear()
 				}
@@ -47,18 +69,32 @@ export class CompilerDiagnosticsController {
 		)
 		// Initial pass
 		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId === "v") this.schedule(doc.uri)
+			if (isCheckableDocument(doc)) this.schedule(doc)
 		}
 	}
 
 	dispose(): void {
 		for (const t of this.debounceTimers.values()) clearTimeout(t)
 		this.debounceTimers.clear()
+		this.generations.clear()
 		this.collection.dispose()
 		this.worker.dispose()
 	}
 
-	private schedule(uri: vscode.Uri): void {
+	/** Start a new check generation for a document, making older ones stale. */
+	private invalidate(uri: vscode.Uri): number {
+		const key = uri.toString()
+		const generation = (this.generations.get(key) ?? 0) + 1
+		this.generations.set(key, generation)
+		return generation
+	}
+
+	private schedule(document: vscode.TextDocument): void {
+		if (!isCheckableDocument(document)) {
+			if (document.languageId === "v") this.collection.delete(document.uri)
+			return
+		}
+		const uri = document.uri
 		const key = uri.toString()
 		const existing = this.debounceTimers.get(key)
 		if (existing) clearTimeout(existing)
@@ -77,8 +113,16 @@ export class CompilerDiagnosticsController {
 
 	async checkNowAsync(uri: vscode.Uri): Promise<void> {
 		if (!this.shouldRun()) return
+		const generation = this.invalidate(uri)
 		try {
 			const diags = await this.worker.checkFileAsync(uri)
+			// A newer check for the same document, or a switch away from the
+			// compiler engine, makes this result obsolete: publishing it would
+			// either replace the current result with an older one or put
+			// diagnostics back after the engine switch cleared them.
+			if (this.generations.get(uri.toString()) !== generation || !this.shouldRun()) {
+				return
+			}
 			this.collection.set(
 				uri,
 				dedupeDiagnostics(diags.map((d) => ({ diagnostic: d, source: "v" as const }))),
@@ -92,7 +136,7 @@ export class CompilerDiagnosticsController {
 		if (!this.shouldRun()) return
 		await this.worker.checkProjectAsync(rootUri)
 		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId === "v") await this.checkNowAsync(doc.uri)
+			if (isCheckableDocument(doc)) await this.checkNowAsync(doc.uri)
 		}
 	}
 

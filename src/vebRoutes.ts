@@ -10,6 +10,80 @@ export interface VebRoute {
 	line: number
 }
 
+/** HTTP methods VEB accepts as route attributes. */
+const vebMethods = new Set(["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"])
+
+/** Split a V attribute list (`'/create'; post`) into its items.
+ *
+ * V attributes are a `;`-separated list whose string items may themselves
+ * contain `;`, so the split has to respect quotes. Quotes around a whole item
+ * are stripped, matching the plain string VEB hands to its parser.
+ */
+export function splitVebAttributes(attributes: string): string[] {
+	const items: string[] = []
+	let current = ""
+	let quote = ""
+	for (const char of attributes) {
+		if (quote) {
+			if (char === quote) quote = ""
+			current += char
+			continue
+		}
+		if (char === "'" || char === '"') {
+			quote = char
+			current += char
+			continue
+		}
+		if (char === ";") {
+			items.push(current)
+			current = ""
+			continue
+		}
+		current += char
+	}
+	items.push(current)
+	return items
+		.map((item) => item.trim())
+		.filter((item) => item.length > 0)
+		.map((item) => {
+			const quoted = /^(['"])(.*)\1$/.exec(item)
+			return quoted ? (quoted[2] ?? "") : item
+		})
+}
+
+/** What one `@[...]` attribute line declares, or undefined when it is no route.
+ *
+ * VEB reads the attribute list itself: a path (`'/x'`), one or more methods
+ * (`get`, `post`, ...), and host/OpenAPI metadata can appear in any order. A
+ * method without a path takes the handler name as its path, and a route
+ * without a method is a GET.
+ */
+export function parseVebRouteAttributes(
+	line: string,
+): { methods: string[]; path: string } | undefined {
+	const match = /@\[([^\]]*)\]/.exec(line)
+	if (!match) return undefined
+	const methods: string[] = []
+	let routePath = ""
+	let isRoute = false
+	for (const attribute of splitVebAttributes(match[1] ?? "")) {
+		const method = attribute.toUpperCase()
+		if (vebMethods.has(method)) {
+			methods.push(method)
+			isRoute = true
+			continue
+		}
+		if (attribute.startsWith("/")) {
+			routePath = attribute
+			isRoute = true
+			continue
+		}
+		if (/^host\s*:/i.test(attribute)) isRoute = true
+	}
+	if (!isRoute) return undefined
+	return { methods: methods.length > 0 ? methods : ["GET"], path: routePath }
+}
+
 export function scanVebRoutes(root: string): VebRoute[] {
 	const out: VebRoute[] = []
 	function walk(dir: string) {
@@ -28,19 +102,22 @@ export function scanVebRoutes(root: string): VebRoute[] {
 				const lines = text.split(/\r?\n/)
 				for (let i = 0; i < lines.length; i++) {
 					const line = lines[i] ?? ""
-					const m = line.match(/@\['(GET|POST|PUT|DELETE|PATCH)?\s*([^']*)'\]/)
-					if (m) {
-						const method = m[1] || "GET"
-						const routePath = m[2] || "/"
+					const route = parseVebRouteAttributes(line)
+					if (route) {
 						const nextLine = lines[i + 1] ?? ""
 						const next = nextLine.match(/fn\s+\(.*?\)\s+(\w+)/)
-						out.push({
-							method,
-							path: routePath,
-							handler: next?.[1] ?? "?",
-							file: full,
-							line: i + 1,
-						})
+						const handler = next?.[1] ?? "?"
+						// VEB infers `/<handler>` when no path attribute is given.
+						const routePath = route.path || (handler !== "?" ? `/${handler}` : "/")
+						for (const method of route.methods) {
+							out.push({
+								method,
+								path: routePath,
+								handler,
+								file: full,
+								line: i + 1,
+							})
+						}
 					}
 				}
 			}
