@@ -12,6 +12,7 @@ import {
 	debugCompileArgs,
 	gdbSetupCommandToCli,
 	isCommandReference,
+	isUnresolvedCommandReference,
 	shouldSkipProcessPicker,
 	lldbDapFields,
 	lldbRemoteAttachFields,
@@ -384,27 +385,21 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			// file or target is treated as absent (no pick, no PID).
 			const coreFile = (vConfiguration.coreFile ?? "").trim() || undefined
 			const target = (vConfiguration.miDebuggerServerAddress ?? "").trim() || undefined
-			let processId = (vConfiguration.processId ?? "").trim() || undefined
-			const processIdIsCommandRef = !!processId && isCommandReference(processId)
+			let processId = String(vConfiguration.processId ?? "").trim() || undefined
+			// A `${command:...}` PID is not a PID yet: VS Code substitutes
+			// command variables between this hook and the next one, so both
+			// the conversion and the validation of the value are deferred to
+			// resolveDebugConfigurationWithSubstitutedVariables. This covers
+			// the documented picker and a custom command alike.
+			const pendingProcessId =
+				processId && isUnresolvedCommandReference(processId) ? processId : undefined
 			if (processId && shouldSkipProcessPicker({ processId, coreFile, target })) {
 				processId = undefined
-			} else if (processId && processIdIsCommandRef) {
-				// Defer: VS Code has not substituted command variables yet.
-				// Keep the reference unresolved here and convert it later in
-				// resolveDebugConfigurationWithSubstitutedVariables.
-			} else if (processId && isCommandReference(processId)) {
-				// Variable substitution has not run yet, so the built-in
-				// adapter cannot defer to a picker command: run ours now.
-				const picked = await pickProcess()
-				if (!picked) {
-					return undefined
-				}
-				processId = picked
 			} else if (!processId && !coreFile && !target) {
 				// A hand-written config without `processId` (and without a
-				// core file or remote target) gets the picker too: only a
-				// command reference opened it before, the rest fell through
-				// to the "attach needs a processId" error below.
+				// core file or remote target) gets the picker too: a deferred
+				// command reference is substituted by VS Code before the next
+				// hook, so only a truly absent PID opens it here.
 				const picked = await pickProcess()
 				if (!picked) {
 					return undefined
@@ -443,12 +438,29 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			// because neither adapter recognizes `processId`. The target comes
 			// from miDebuggerServerAddress first, so a remote attach validates
 			// even without a PID — and when both are set the target wins.
-			const processIdForFields = processId && isCommandReference(processId) ? "" : processId
-			const fields = dapAttachFields({ processId: processIdForFields, coreFile, target })
-			if ("error" in fields) {
-				void vscode.window.showErrorMessage(fields.error)
-				return undefined
+			// A pending `${command:...}` PID is not validated here either: its
+			// value only exists after substitution, so the second hook converts
+			// and validates it. With nothing else to attach to it is kept in the
+			// configuration; with a core file or target it is dropped, because
+			// those win over a PID and GDB DAP would otherwise prefer the PID.
+			const processIdForFields = pendingProcessId ? "" : processId
+			const attachFields = dapAttachFields({
+				processId: processIdForFields,
+				coreFile,
+				target,
+			})
+			let fields: { pid?: number; coreFile?: string; target?: string }
+			if ("error" in attachFields) {
+				if (!pendingProcessId || coreFile || target) {
+					void vscode.window.showErrorMessage(attachFields.error)
+					return undefined
+				}
+				fields = {}
+			} else {
+				fields = attachFields
 			}
+			const keepPendingProcessId =
+				!!pendingProcessId && !coreFile && !target && fields.pid === undefined
 			if (
 				fields.coreFile &&
 				miMode === "gdb" &&
@@ -467,7 +479,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				request: "attach",
 				program: vConfiguration.program,
 				...(fields.pid !== undefined ? { pid: fields.pid } : {}),
-				...(processId && isCommandReference(processId) ? { processId } : {}),
+				...(keepPendingProcessId ? { processId: pendingProcessId } : {}),
 				...(fields.coreFile ? { coreFile: fields.coreFile } : {}),
 				// GDB DAP takes `target` for a remote, but lldb-dap has no such
 				// field: it attaches to a debug server via `gdb-remote` in
@@ -497,7 +509,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 								: {}),
 						}),
 			}
-			if (!(processId && isCommandReference(processId))) {
+			if (!keepPendingProcessId) {
 				delete (resolved as Partial<VDebugConfiguration>).processId
 			}
 			return resolved
@@ -611,16 +623,49 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 		configuration: vscode.DebugConfiguration,
 	): Promise<vscode.DebugConfiguration | undefined> {
 		const vConfiguration = configuration as VDebugConfiguration
-		// Defer PID conversion for attach requests whose processId was an
-		// unresolved command reference at the first hook.
+		// Convert and validate a deferred PID now that VS Code has substituted
+		// command variables: the first hook cannot judge `${command:...}`
+		// because the command has not run yet.
 		if (configuration.type === "v" && configuration.request === "attach") {
-			const pidText = (vConfiguration.processId ?? "").trim()
-			if (pidText && !isCommandReference(pidText)) {
+			const pidText = String(vConfiguration.processId ?? "").trim()
+			const coreFile = (vConfiguration.coreFile ?? "").trim()
+			const target = (vConfiguration.miDebuggerServerAddress ?? "").trim()
+			if (pidText) {
+				if (isUnresolvedCommandReference(pidText)) {
+					// The command produced no value. The documented picker
+					// returning nothing is the user cancelling, so stay quiet;
+					// any other command left a literal reference, which is an
+					// error worth reporting.
+					if (!isCommandReference(pidText)) {
+						void vscode.window.showErrorMessage(
+							`Cannot debug: "${pidText}" did not resolve to a process ID.`,
+						)
+					}
+					return undefined
+				}
 				const pid = Number(pidText)
-				if (Number.isInteger(pid) && pid > 0) {
+				if (!Number.isInteger(pid) || pid <= 0) {
+					void vscode.window.showErrorMessage(
+						`Cannot debug: "${pidText}" is not a process ID.`,
+					)
+					return undefined
+				}
+				// A core file or remote target wins over a PID: GDB DAP tries
+				// `pid` first, so sending both would attach locally and ignore
+				// the dump or remote the user asked for.
+				if (!coreFile && !target) {
 					;(configuration as { pid?: number }).pid = pid
 				}
 				delete (vConfiguration as Partial<VDebugConfiguration>).processId
+			} else if (
+				(configuration as { pid?: number }).pid === undefined &&
+				!coreFile &&
+				!target
+			) {
+				void vscode.window.showErrorMessage(
+					"Cannot debug: attach needs a processId, a coreFile, or a remote target.",
+				)
+				return undefined
 			}
 		}
 		if (
