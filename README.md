@@ -300,6 +300,10 @@ in Visual Studio Code (`File -> Auto Save`) when using this extension.
 
 ## Commands
 
+Open the Command Palette (`Ctrl+Shift+P` or `Cmd+Shift+P` on macOS) and run
+`V: Show Commands` to search and run the V commands available in the current
+editor context.
+
 - `V: Build`, `V: Run`, and `V: Test`
 - `V: Check`, `V: Vet`, and `V: Format Check`
 - `V: Run current file`
@@ -335,8 +339,6 @@ in Visual Studio Code (`File -> Auto Save`) when using this extension.
 - `V: Open V Language Server Output`
 - `V: Show Environment Status`
 - `V: Check for Updates`
-
-You can access all of the above commands from the command palette (`Cmd+Shift+P`).
 
 ## Debug the extension
 

@@ -509,6 +509,11 @@
 		],
 		"commands": [
 			{
+				"command": "v.showCommands",
+				"title": "Show Commands",
+				"category": "V"
+			},
+			{
 				"command": "vls.build",
 				"title": "Build",
 				"category": "V"
@@ -719,8 +724,16 @@
 					"when": "editorLangId == v"
 				},
 				{
+					"command": "v.generateTestFile",
+					"when": "editorLangId == v && resourceScheme == file"
+				},
+				{
 					"command": "v.toggleTestFile",
 					"when": "editorLangId == v"
+				},
+				{
+					"command": "v.generateTests",
+					"when": "editorLangId == v && resourceScheme == file"
 				},
 				{
 					"command": "v.generateJsonDecoder",

@@ -244,6 +244,9 @@ export const window = {
 		state.errors.push(message)
 		return undefined
 	},
+	async showQuickPick<T>(_items: readonly T[]) {
+		return undefined
+	},
 	async withProgress<T>(
 		_options: unknown,
 		task: (

@@ -413,16 +413,25 @@ export function registerCodeActions(
 			new GenerateUntestedTestsAction(coverage),
 			{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
 		),
-		vscode.commands.registerCommand("v.generateTestFile", (uri: vscode.Uri) =>
-			generateTestFile(uri),
-		),
+		vscode.commands.registerCommand("v.generateTestFile", (uri?: vscode.Uri) => {
+			const source = uri ?? activeTestSource()
+			return source ? generateTestFile(source) : false
+		}),
 		vscode.commands.registerCommand(
 			"v.fillStruct",
 			(uri?: vscode.Uri, line?: number, character?: number) =>
 				fillStruct(uri, line, character),
 		),
-		vscode.commands.registerCommand("v.generateTests", (uri: vscode.Uri) =>
-			generateTestsFor(uri, coverage),
-		),
+		vscode.commands.registerCommand("v.generateTests", (uri?: vscode.Uri) => {
+			const source = uri ?? activeTestSource()
+			return source ? generateTestsFor(source, coverage) : false
+		}),
 	)
+}
+
+function activeTestSource(): vscode.Uri | undefined {
+	const document = vscode.window.activeTextEditor?.document
+	if (document?.languageId === "v" && document.uri.scheme === "file") return document.uri
+	void vscode.window.showWarningMessage("Open a saved V source file to generate tests.")
+	return undefined
 }
