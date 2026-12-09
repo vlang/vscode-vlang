@@ -9,8 +9,8 @@ import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
 import type { ExtensionContext } from "vscode"
-import { registerCommandPicker } from "../commandPicker"
-import { commands, resetVscode, setSetting, Uri, window } from "./fixtures/vscode"
+import { commandCategory, registerCommandPicker } from "../commandPicker"
+import { commands, resetVscode } from "./fixtures/vscode"
 import {
 	activeBuildTaskSpec,
 	activeRunTaskSpec,
@@ -139,95 +139,28 @@ describe("VLS VS Code extension", () => {
 		assert.strictEqual(paletteGate("v.translateWithC2v"), "resourceExtname == .c")
 	})
 
-	it("lists and runs the V commands available for the current editor", async (t) => {
+	it("opens the Command Palette filtered to the Vlang commands", async (t) => {
 		resetVscode()
 		t.after(resetVscode)
-		const manifest = readManifest()
-		registerCommandPicker({
-			subscriptions: [],
-			extension: { packageJSON: manifest },
-		} as unknown as ExtensionContext)
+		registerCommandPicker({ subscriptions: [] } as unknown as ExtensionContext)
+		const quickOpen = t.mock.fn()
+		commands.registerCommand("workbench.action.quickOpen", quickOpen)
 
-		type Item = { command: string; label: string }
-		let shown: readonly Item[] = []
-		let choose: string | undefined
-		t.mock.method(window, "showQuickPick", async (items: readonly Item[]) => {
-			shown = items
-			return items.find(({ command }) => command === choose)
-		})
-		const runBuild = t.mock.fn()
-		commands.registerCommand("vls.build", runBuild)
-		const seen = new Set<string>()
-		const openPicker = async () => {
-			await commands.executeCommand("v.showCommands")
-			const ids = shown.map(({ command }) => command)
-			ids.forEach((id) => seen.add(id))
-			return ids
-		}
-		const openEditor = (
-			languageId: string,
-			fileName: string,
-			isEmpty = true,
-			scheme = "file",
-		) => {
-			const selection = { active: { line: 0 }, isEmpty }
-			const editor = {
-				document: {
-					uri: { ...Uri.file(fileName), path: fileName, scheme },
-					languageId,
-					getText: () => "",
-				},
-				selection,
-				selections: [selection],
-			}
-			window.activeTextEditor = editor
-		}
+		await commands.executeCommand("v.showCommands")
 
-		const initial = await openPicker()
-		assert.ok(initial.includes("vls.build"))
-		assert.ok(!initial.includes("v.fmt"))
-		assert.ok(!initial.includes("v.showCommands"))
-		assert.strictEqual(runBuild.mock.callCount(), 0)
-		choose = "vls.build"
-		await openPicker()
-		assert.strictEqual(runBuild.mock.callCount(), 1)
-		choose = undefined
+		assert.deepStrictEqual(quickOpen.mock.calls[0]?.arguments, [">Vlang: "])
+	})
 
-		openEditor("v", "/main.v", false)
-		const vCommands = await openPicker()
-		for (const id of ["v.fmt", "v.generateTestFile", "v.vls.restart", "v.convertEncoding"]) {
-			assert.ok(
-				vCommands.includes(id),
-				`picker should offer ${id} in a V file with a selection`,
-			)
-		}
-		setSetting("v.vls.enable", false)
-		openEditor("v", "/Untitled-1", true, "untitled")
-		const unsaved = await openPicker()
-		for (const id of ["v.generateTestFile", "v.vls.restart", "v.convertEncoding"]) {
-			assert.ok(!unsaved.includes(id), `picker should hide ${id} in this context`)
-		}
-
-		for (const [language, fileName, expected] of [
-			["json", "/data.json", "v.generateJsonDecoder"],
-			["xml", "/data.xml", "v.generateXmlDecoder"],
-			["csv", "/data.csv", "v.generateCsvDecoder"],
-			["plaintext", "/data.csv", "v.generateCsvDecoder"],
-			["c", "/main.c", "v.translateWithC2v"],
-		] as const) {
-			openEditor(language, fileName)
-			assert.ok((await openPicker()).includes(expected))
-		}
-		const contributed = manifest.contributes.commands as { command: string; category: string }[]
+	it("puts every contributed command in the Vlang category", () => {
+		// One shared category lets a user list them all by typing `vlang` in the
+		// Command Palette; a single-letter category is buried by fuzzy matches.
+		const contributed = readManifest().contributes.commands as {
+			command: string
+			category?: string
+		}[]
 		assert.deepStrictEqual(
-			seen,
-			new Set(
-				contributed
-					.filter(
-						({ category, command }) => category === "V" && command !== "v.showCommands",
-					)
-					.map(({ command }) => command),
-			),
+			contributed.filter(({ category }) => category !== commandCategory),
+			[],
 		)
 	})
 

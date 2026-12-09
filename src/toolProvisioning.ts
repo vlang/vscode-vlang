@@ -94,7 +94,7 @@ export class ToolProvisioner {
 				compiler = (await this.host.inspect("v")).executable
 				if (!compiler)
 					throw new Error(
-						"VLS needs V to build. Install V first, then run V: Install or Update VLS.",
+						"VLS needs V to build. Install V first, then run Vlang: Update VLS.",
 					)
 			}
 		}

@@ -581,382 +581,382 @@
 			{
 				"command": "v.showCommands",
 				"title": "Show Commands",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.build",
 				"title": "Build",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.run",
 				"title": "Run",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.test",
 				"title": "Test",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.check",
 				"title": "Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.vet",
 				"title": "Vet",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.fmt",
 				"title": "Format Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.coverage.clear",
 				"title": "Clear Test Coverage",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.run",
 				"title": "Run current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.fmt",
 				"title": "Format current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.prod",
 				"title": "Build an optimized executable from current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateTestFile",
 				"title": "Generate Test File",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.toggleTestFile",
 				"title": "Toggle Test File",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.fillStruct",
 				"title": "Fill Struct Fields",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.sharePlayground",
 				"title": "Share on Playground",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateCOutput",
 				"title": "Generate C Output",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.translateWithC2v",
 				"title": "Translate C File to V with c2v",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateTests",
 				"title": "Generate Tests for Untested Functions",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.ver",
 				"title": "Show V version",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.update",
 				"title": "Update VLS",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.install",
 				"title": "Install or Update V",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.tools.checkForUpdates",
 				"title": "Check for Updates",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.selectExecutable",
 				"title": "Select V executable",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.restart",
 				"title": "Restart VLS",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.generateTest",
 				"title": "Generate Test from Coverage",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.errorLens.toggle",
 				"title": "Toggle Error Lens",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.debugMain",
 				"title": "Debug Main",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateJsonDecoder",
 				"title": "Generate JSON Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateXmlDecoder",
 				"title": "Generate XML Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateCsvDecoder",
 				"title": "Generate CSV Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.convertEncoding",
 				"title": "Convert Selection Encoding",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.organizeImports",
 				"title": "Organize Imports",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpmSearch",
 				"title": "Search VPM Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpmList",
 				"title": "List Installed VPM Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.install",
 				"title": "Install V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.status",
 				"title": "Show V Agent Skill Status",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.remove",
 				"title": "Remove V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.update",
 				"title": "Update V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.openOutput",
 				"title": "Open V Language Server Output",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.env.status",
 				"title": "Show Environment Status",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.pickProcess",
 				"title": "Pick Process",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.doctor",
 				"title": "Doctor",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.selectBuildProfile",
 				"title": "Select Build Profile",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.install",
 				"title": "Install Module",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.update",
 				"title": "Update Module",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.remove",
 				"title": "Remove Module",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.outdated",
 				"title": "Show Outdated Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.upgradeAll",
 				"title": "Upgrade All Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpm.why",
 				"title": "Why Module",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.watch",
 				"title": "Watch",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vself",
 				"title": "Rebuild Compiler",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.rebuild",
 				"title": "Rebuild Compiler",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.testCompiler",
 				"title": "Test Compiler",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.runFullSuite",
 				"title": "Run Full Suite",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.cleanCode",
 				"title": "Clean Code",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.formatCheck",
 				"title": "Format Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.markdownCheck",
 				"title": "Markdown Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.vetVlib",
 				"title": "Vet vlib",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.missingDocs",
 				"title": "Missing Docs",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.fetchUpstream",
 				"title": "Fetch Upstream",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.installFmtHook",
 				"title": "Install Fmt Hook",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.removeFmtHook",
 				"title": "Remove Fmt Hook",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.bisect",
 				"title": "Bisect Regression",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.buildTools",
 				"title": "Build Tools",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.contributor.buildExamples",
 				"title": "Build Examples",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.where",
 				"title": "Where",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.profile",
 				"title": "Profile",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.showTimings",
 				"title": "Show Timings",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.repl",
 				"title": "REPL",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateCompileFlags",
 				"title": "Generate Compile Flags",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.duplicateFunctions",
 				"title": "Duplicate Function Analysis",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.newProject",
 				"title": "New Project",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.flameGraph",
 				"title": "Flame Graph",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.profileReport",
 				"title": "Profile Report",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.engine.status",
 				"title": "Show Engine Status",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.scratch",
 				"title": "New Scratch File",
-				"category": "V"
+				"category": "Vlang"
 			}
 		],
 		"menus": {

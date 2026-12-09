@@ -330,7 +330,7 @@ async function runPaletteTask(action: VTaskAction, manager: VTaskManager): Promi
 	const uri = activeFileUri()
 	if (action === "prod" && uri?.fsPath.endsWith(".vsh")) {
 		void vscode.window.showErrorMessage(
-			"V: Optimized builds require a V module. Use V: Run to execute a .vsh script.",
+			"V: Optimized builds require a V module. Use Vlang: Run to execute a .vsh script.",
 		)
 		return
 	}

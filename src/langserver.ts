@@ -215,7 +215,7 @@ export class VlsManager implements vscode.Disposable {
 							/* ignore */
 						}
 						throw new Error(
-							"The server repeatedly crashed. Check the output, then run V: Restart VLS.",
+							"The server repeatedly crashed. Check the output, then run Vlang: Restart VLS.",
 						)
 					}
 					this.crashTimes.push(now)

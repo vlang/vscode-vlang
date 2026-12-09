@@ -338,7 +338,7 @@ export async function installTool(
 			}
 			if (!supportsNewCompiler) {
 				throw new Error(
-					`VLS must be built with a V compiler that supports -new-compiler (current V master), but ${compiler} does not. If v.tools.updateChannel is "release", set it to "master" and run V: Install or Update V.`,
+					`VLS must be built with a V compiler that supports -new-compiler (current V master), but ${compiler} does not. If v.tools.updateChannel is "release", set it to "master" and run Vlang: Install or Update V.`,
 				)
 			}
 		}
