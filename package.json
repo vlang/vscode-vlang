@@ -1124,7 +1124,7 @@
 		"@vscode/test-electron": "^3.1.0",
 		"@vscode/vsce": "^4.1.1",
 		"esbuild": "^0.28.2",
-		"eslint": "^9.37.0",
+		"eslint": "^10.16.0",
 		"globals": "^17.14.0",
 		"markdownlint-cli": "^0.50.0",
 		"prettier": "^3.6.2",
