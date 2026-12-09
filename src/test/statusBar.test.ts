@@ -45,10 +45,11 @@ describe("register status bar", () => {
 		resetVscode()
 		const subscriptions: { dispose(): void }[] = []
 		registerStatusBar({ subscriptions } as unknown as ExtensionContext)
-		assert.strictEqual(state.statusBarItems.length, 1)
+		assert.strictEqual(state.statusBarItems.length, 3)
 		// The item plus its configuration-change refresh: the bar must follow
-		// `v.executablePath` without a reload.
-		assert.strictEqual(subscriptions.length, 2)
+		// `v.executablePath` without a reload. Health indicator is second,
+		// profile picker third.
+		assert.strictEqual(subscriptions.length, 5)
 		assert.ok((state.statusBarItems[0]?.text ?? "").length > 0)
 		// The server owns its own item, which reports starting, stopped and
 		// not-installed; a second one for VLS would state the path twice.

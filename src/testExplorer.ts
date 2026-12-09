@@ -1,6 +1,10 @@
+import * as fs from "node:fs"
+import * as os from "node:os"
 import * as path from "path"
 import * as vscode from "vscode"
 import {
+	parseFailedAssert,
+	parsePanicMessage,
 	parseTestFile,
 	parseTestFileStatus,
 	parseTestOutput,
@@ -9,6 +13,7 @@ import {
 	VTest,
 } from "./testDiscovery"
 import { runTestProcess } from "./testProcess"
+import { coverageArgsForRun } from "./coverageProfile"
 import { vCommandForProgram } from "./vExecutable"
 
 /** How long to wait for a `v test` run before giving it up. */
@@ -26,6 +31,25 @@ function fileItemId(filePath: string): string {
 	return `${filePrefix}${filePath}`
 }
 
+/** The name a debug session for a test file is launched with.
+ *
+ * Shared by the launch configuration and the wait, so the two cannot drift.
+ */
+function debugSessionName(filePath: string): string {
+	return `Debug ${path.basename(filePath)}`
+}
+
+/** A name unique to one launch.
+ *
+ * The basename alone collides for `/a/main_test.v` and `/b/main_test.v`, and a
+ * leftover session of the same name could settle the wrong wait. The counter
+ * keeps the name unique per launch while still surviving configuration
+ * resolution, which is the only field the wait can match on.
+ */
+export function uniqueDebugSessionName(filePath: string, sequence: number): string {
+	return `${debugSessionName(filePath)} #${sequence}`
+}
+
 /** The V tests in a workspace, shown in the Test Explorer.
  *
  * A test is a `test_`-prefixed function in a `_test.v` file. There is no test
@@ -41,6 +65,7 @@ export class VTestExplorer implements vscode.Disposable {
 	private readonly items = new Map<string, vscode.TestItem>()
 	private readonly disposables: vscode.Disposable[] = []
 	private refreshPending: Promise<void> = Promise.resolve()
+	private debugSessionCounter = 0
 
 	constructor() {
 		this.controller = vscode.tests.createTestController("v", "V")
@@ -48,6 +73,16 @@ export class VTestExplorer implements vscode.Disposable {
 			"Run",
 			vscode.TestRunProfileKind.Run,
 			(request, token) => void this.runTests(request, token),
+		)
+		this.controller.createRunProfile(
+			"Debug",
+			vscode.TestRunProfileKind.Debug,
+			(request, token) => void this.debugTests(request, token),
+		)
+		this.controller.createRunProfile(
+			"Run with Coverage",
+			vscode.TestRunProfileKind.Run,
+			(request, token) => void this.coverageTests(request, token),
 		)
 		this.disposables.push(this.controller)
 		this.disposables.push(
@@ -157,21 +192,20 @@ export class VTestExplorer implements vscode.Disposable {
 	 * holds neither outcomes nor a file-level status — a compile error, a
 	 * timeout, a missing compiler — are the items errored with the reason.
 	 */
-	private reportFileResults(
+	private async reportFileResults(
 		run: vscode.TestRun,
 		items: vscode.TestItem[],
 		output: string,
 		errorMessage?: string,
-	): void {
+	): Promise<void> {
 		const outcomes = parseTestOutput(output)
 		const status = parseTestFileStatus(output)
 		const byName = new Map(outcomes.map((outcome) => [outcome.name, outcome]))
 		const failed = outcomes.some((outcome) => !outcome.passed)
+		const panicMessage = parsePanicMessage(output)
 		for (const item of items) {
 			const testName = selectionForItemId(item.id)?.name
 			if (testName === undefined) {
-				// A file item aggregates the run: it passes only when something
-				// ran and nothing failed.
 				if (outcomes.length > 0) {
 					if (failed) {
 						run.failed(item, new vscode.TestMessage("One or more tests failed."))
@@ -194,18 +228,128 @@ export class VTestExplorer implements vscode.Disposable {
 					run.passed(item)
 				} else {
 					run.failed(item, new vscode.TestMessage(outcome.message ?? "Failed"))
+					// Failed-assert diff view
+					const parsed = parseFailedAssert(outcome.message ?? "")
+					if (parsed) {
+						await this.openFailedAssertDiff(parsed.left, parsed.right, testName)
+					}
 				}
+			} else if (panicMessage) {
+				// Panic in an earlier test marked this one as skipped.
+				run.skipped(item)
+				// Annotate via a failed? TestRun has no skip message; use errored with message?
+				// Keep skipped but show message in output channel.
+				run.appendOutput(`[skipped] ${testName}: ${panicMessage}\r\n`, undefined, item)
 			} else if (status === "passed") {
-				// A file-level OK means every test in it passed. With `-stats`
-				// each one is named above, so reaching here means the output
-				// predates that flag.
 				run.passed(item)
 			} else {
-				// Not in the output means it did not run, which is a different
-				// problem from running and failing.
 				run.errored(item, new vscode.TestMessage(errorMessage ?? "This test did not run."))
 			}
 		}
+	}
+
+	private async openFailedAssertDiff(
+		left: string,
+		right: string,
+		testName: string,
+	): Promise<void> {
+		try {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v-assert-"))
+			const leftPath = path.join(dir, "left.txt")
+			const rightPath = path.join(dir, "right.txt")
+			fs.writeFileSync(leftPath, left)
+			fs.writeFileSync(rightPath, right)
+			const leftUri = vscode.Uri.file(leftPath)
+			const rightUri = vscode.Uri.file(rightPath)
+			await vscode.commands.executeCommand(
+				"vscode.diff",
+				leftUri,
+				rightUri,
+				`Assert diff: ${testName}`,
+			)
+		} catch {
+			// ignore
+		}
+	}
+
+	/** Group a Test Explorer selection by file, preserving whole-file runs. */
+	private groupByFile(
+		selected: readonly vscode.TestItem[],
+	): Map<string, { wholeFile: boolean; names: Set<string> }> {
+		const byFile = new Map<string, { wholeFile: boolean; names: Set<string> }>()
+		for (const item of selected) {
+			const selection = selectionForItemId(item.id)
+			if (!selection) {
+				continue
+			}
+			const entry = byFile.get(selection.filePath) ?? { wholeFile: false, names: new Set() }
+			if (selection.name === undefined) {
+				entry.wholeFile = true
+			} else {
+				entry.names.add(selection.name)
+			}
+			byFile.set(selection.filePath, entry)
+		}
+		return byFile
+	}
+
+	/** The `-run-only` filter for one file group, if it names a single test. */
+	private nameFilterFor(selection: {
+		wholeFile: boolean
+		names: Set<string>
+	}): string | undefined {
+		return !selection.wholeFile && selection.names.size === 1
+			? [...selection.names][0]
+			: undefined
+	}
+
+	/** Run one file group and report its outcomes to the run. */
+	private async executeAndReport(
+		run: vscode.TestRun,
+		items: vscode.TestItem[],
+		vCommand: string,
+		args: string[],
+		cwd: string | undefined,
+		token: vscode.CancellationToken,
+	): Promise<boolean> {
+		const result = await runTestProcess(vCommand, args, cwd, runTimeoutMs, token)
+		if (result.cancelled || token.isCancellationRequested) {
+			for (const item of items) {
+				run.skipped(item)
+			}
+			return false
+		}
+		const output = `${result.stdout}\n${result.stderr}`
+		if (
+			result.code === 0 ||
+			parseTestOutput(output).length > 0 ||
+			parseTestFileStatus(output) !== undefined
+		) {
+			// A failing run still names its tests; only the items with no
+			// outcome take the failure message, which names the timeout
+			// when the run never finished.
+			await this.reportFileResults(
+				run,
+				items,
+				output,
+				result.timedOut
+					? `The test run timed out after ${runTimeoutMs / 1000} seconds.`
+					: undefined,
+			)
+		} else {
+			const compilerError = (output.match(/[^\n]*:\d+:\d+:\s*error:[^\n]*/) || [])[0]
+			const message = result.timedOut
+				? `The test run timed out after ${runTimeoutMs / 1000} seconds.`
+				: result.code === null
+					? "Could not start the test process."
+					: compilerError
+						? compilerError.trim()
+						: `The test run failed (exit code ${result.code}).`
+			for (const item of items) {
+				run.errored(item, new vscode.TestMessage(message))
+			}
+		}
+		return true
 	}
 
 	/** Run the selected tests.
@@ -222,20 +366,7 @@ export class VTestExplorer implements vscode.Disposable {
 	): Promise<void> {
 		const run = this.controller.createTestRun(request)
 		const selected = request.include ?? [...this.controller.items].map(([, item]) => item)
-		const byFile = new Map<string, { wholeFile: boolean; names: Set<string> }>()
-		for (const item of selected) {
-			const selection = selectionForItemId(item.id)
-			if (!selection) {
-				continue
-			}
-			const entry = byFile.get(selection.filePath) ?? { wholeFile: false, names: new Set() }
-			if (selection.name === undefined) {
-				entry.wholeFile = true
-			} else {
-				entry.names.add(selection.name)
-			}
-			byFile.set(selection.filePath, entry)
-		}
+		const byFile = this.groupByFile(selected)
 
 		for (const [filePath, selection] of byFile) {
 			if (token.isCancellationRequested) {
@@ -243,13 +374,7 @@ export class VTestExplorer implements vscode.Disposable {
 			}
 			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath))
 			const vCommand = vCommandForProgram(filePath, folder)
-			// One name filters to that test; anything else runs the file, and the
-			// outcomes below report only the tests that were asked for.
-			const nameFilter =
-				!selection.wholeFile && selection.names.size === 1
-					? [...selection.names][0]
-					: undefined
-			const args = testRunArgs(filePath, nameFilter)
+			const args = testRunArgs(filePath, this.nameFilterFor(selection))
 			const items = selected.filter(
 				(item) => selectionForItemId(item.id)?.filePath === filePath,
 			)
@@ -257,47 +382,193 @@ export class VTestExplorer implements vscode.Disposable {
 			for (const item of items) {
 				run.started(item)
 			}
-			const result = await runTestProcess(
-				vCommand,
-				args,
-				folder?.uri.fsPath,
-				runTimeoutMs,
-				token,
+			if (
+				!(await this.executeAndReport(
+					run,
+					items,
+					vCommand,
+					args,
+					folder?.uri.fsPath,
+					token,
+				))
+			) {
+				break
+			}
+		}
+		run.end()
+	}
+
+	/** Debug the selected tests.
+	 *
+	 * Each file group launches a real `v` debug session on the test file (the
+	 * compiler builds `_test.v` files into a runnable test binary, with debug
+	 * info), filtered to the selected test through `VTEST_ONLY_FN`. Breakpoints
+	 * in the test or the code it exercises work live in that session. Because a
+	 * debug session does not hand its pass/fail back to the Test Explorer, the
+	 * group is executed once more afterwards purely to report outcomes; the
+	 * debugging itself happened in the terminated session.
+	 */
+	private async debugTests(
+		request: vscode.TestRunRequest,
+		token: vscode.CancellationToken,
+	): Promise<void> {
+		const run = this.controller.createTestRun(request)
+		const selected = request.include ?? [...this.controller.items].map(([, item]) => item)
+		const byFile = this.groupByFile(selected)
+
+		for (const [filePath, selection] of byFile) {
+			if (token.isCancellationRequested) {
+				break
+			}
+			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath))
+			const vCommand = vCommandForProgram(filePath, folder)
+			const nameFilter = this.nameFilterFor(selection)
+			const items = selected.filter(
+				(item) => selectionForItemId(item.id)?.filePath === filePath,
 			)
-			if (result.cancelled || token.isCancellationRequested) {
+			for (const item of items) {
+				run.started(item)
+			}
+			const environment = nameFilter
+				? [{ name: "VTEST_ONLY_FN", value: nameFilter }]
+				: undefined
+			// The wait is set up before the launch: the session's start event can
+			// fire while `startDebugging` is still resolving.
+			this.debugSessionCounter++
+			const sessionName = uniqueDebugSessionName(filePath, this.debugSessionCounter)
+			const waiting = this.waitForDebugSession(sessionName, token)
+			const launched = await vscode.debug.startDebugging(folder, {
+				type: "v",
+				request: "launch",
+				name: sessionName,
+				program: filePath,
+				...(environment ? { environment } : {}),
+			})
+			if (!launched) {
+				waiting.dispose()
+				for (const item of items) {
+					run.errored(item, new vscode.TestMessage("Could not start the debug session."))
+				}
+				continue
+			}
+			await waiting.done
+			waiting.dispose()
+			if (token.isCancellationRequested) {
 				for (const item of items) {
 					run.skipped(item)
 				}
 				break
 			}
-			const output = `${result.stdout}\n${result.stderr}`
-			if (
-				result.code === 0 ||
-				parseTestOutput(output).length > 0 ||
-				parseTestFileStatus(output) !== undefined
-			) {
-				// A failing run still names its tests; only the items with no
-				// outcome take the failure message, which names the timeout
-				// when the run never finished.
-				this.reportFileResults(
-					run,
-					items,
-					output,
-					result.timedOut
-						? `The test run timed out after ${runTimeoutMs / 1000} seconds.`
-						: undefined,
-				)
-			} else {
-				const message = result.timedOut
-					? `The test run timed out after ${runTimeoutMs / 1000} seconds.`
-					: result.code === null
-						? "Could not start the test process."
-						: `The test run failed (exit code ${result.code}).`
-				for (const item of items) {
-					run.errored(item, new vscode.TestMessage(message))
-				}
-			}
+			await this.executeAndReport(
+				run,
+				items,
+				vCommand,
+				testRunArgs(filePath, nameFilter),
+				folder?.uri.fsPath,
+				token,
+			)
 		}
+		run.end()
+	}
+
+	/** Wait until the debug session launched as `name` ends or the run is cancelled.
+	 *
+	 * The session is tracked by id, not by `configuration.program`: the V debug
+	 * provider compiles the test file and both launch branches replace
+	 * `program` with the temporary binary, so the source path in the launch
+	 * request never appears in the resolved configuration. The per-launch
+	 * unique name survives resolution and ties the started session to this
+	 * wait, so a leftover same-named session cannot settle it; a session that
+	 * terminates before the caller awaits is recorded as terminated instead of
+	 * being missed.
+	 */
+	private waitForDebugSession(
+		name: string,
+		token: vscode.CancellationToken,
+	): { done: Promise<void>; dispose(): void } {
+		let targetId: string | undefined
+		let terminated = false
+		let settled = false
+		let resolveDone: () => void = () => {}
+		const done = new Promise<void>((resolve) => (resolveDone = resolve))
+		const settle = () => {
+			if (settled) return
+			settled = true
+			resolveDone()
+		}
+		const start = vscode.debug.onDidStartDebugSession((session) => {
+			if (targetId !== undefined || session.name !== name) return
+			targetId = session.id
+			if (terminated) settle()
+		})
+		const terminate = vscode.debug.onDidTerminateDebugSession((session) => {
+			if (targetId === undefined && session.name === name) targetId = session.id
+			if (session.id === targetId) {
+				terminated = true
+				settle()
+			}
+		})
+		const cancel = token.onCancellationRequested(() => {
+			void vscode.debug.stopDebugging()
+			settle()
+		})
+		const dispose = () => {
+			start.dispose()
+			terminate.dispose()
+			cancel.dispose()
+		}
+		if (token.isCancellationRequested) {
+			void vscode.debug.stopDebugging()
+			settle()
+		}
+		return { done, dispose }
+	}
+
+	/** Run the selected tests with coverage instrumentation.
+	 *
+	 * The run passes `-coverage` into a fresh temp directory (the same flags the
+	 * task-based coverage run uses) and reports outcomes normally; the directory
+	 * is echoed to the run output with a `v cover` hint so the raw counters can
+	 * be turned into a report.
+	 */
+	private async coverageTests(
+		request: vscode.TestRunRequest,
+		token: vscode.CancellationToken,
+	): Promise<void> {
+		const run = this.controller.createTestRun(request)
+		const selected = request.include ?? [...this.controller.items].map(([, item]) => item)
+		const byFile = this.groupByFile(selected)
+		const coverageDir = fs.mkdtempSync(path.join(os.tmpdir(), "v-coverage-"))
+
+		for (const [filePath, selection] of byFile) {
+			if (token.isCancellationRequested) {
+				break
+			}
+			const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath))
+			const vCommand = vCommandForProgram(filePath, folder)
+			const args = coverageArgsForRun(
+				testRunArgs(filePath, this.nameFilterFor(selection)),
+				coverageDir,
+			)
+			const items = selected.filter(
+				(item) => selectionForItemId(item.id)?.filePath === filePath,
+			)
+			for (const item of items) {
+				run.started(item)
+			}
+			const cont = await this.executeAndReport(
+				run,
+				items,
+				vCommand,
+				args,
+				folder?.uri.fsPath,
+				token,
+			)
+			if (!cont) break
+		}
+		run.appendOutput(
+			`Coverage counters: ${coverageDir}\r\nAnalyze with: v cover ${coverageDir}\r\n`,
+		)
 		run.end()
 	}
 

@@ -30,6 +30,44 @@ type StatusBarItem = {
 	hide(): void
 	dispose(): void
 }
+type Disposable = { dispose(): void }
+type TextDocumentLike = {
+	uri: { fsPath: string; scheme: string; toString(): string }
+	languageId: string
+	fileName?: string
+	getText?(): string
+}
+type DebugSessionLike = {
+	id: string
+	name: string
+	configuration: Record<string, unknown>
+}
+type Listener<T> = (event: T) => unknown
+
+/** A test-side event: tests fire it, the extension registers listeners on it. */
+function event<T>() {
+	const listeners: Listener<T>[] = []
+	return {
+		listeners,
+		event(listener: Listener<T>): Disposable {
+			listeners.push(listener)
+			return {
+				dispose() {
+					const index = listeners.indexOf(listener)
+					if (index >= 0) listeners.splice(index, 1)
+				},
+			}
+		},
+		fire(value: T): void {
+			for (const listener of [...listeners]) listener(value)
+		},
+	}
+}
+
+type RangeShape = {
+	start: { line: number; character: number }
+	end: { line: number; character: number }
+}
 
 // The shape a test hands to a register* function: the subscriptions array it
 // pushes disposables into is all any of them read from a real context here.
@@ -39,14 +77,32 @@ export const state = {
 	commands: new Map<string, (...args: unknown[]) => unknown>(),
 	information: [] as string[],
 	errors: [] as string[],
+	warnings: [] as string[],
 	logs: [] as string[],
 	foldingRanges: [] as FoldingProvider[],
 	codeLenses: [] as CodeLensProvider[],
 	formattingProviders: [] as FormattingProvider[],
 	statusBarItems: [] as StatusBarItem[],
+	diagnosticCollections: [] as Map<string, unknown>[],
 	promptResponse: "Later" as string | undefined,
 	prompts: 0,
+	quickPicks: 0,
 	updates: [] as string[],
+	extensions: new Map<string, unknown>(),
+}
+
+/** Workspace events the extension subscribes to; tests fire them. */
+export const workspaceEvents = {
+	open: event<TextDocumentLike>(),
+	change: event<{ document: TextDocumentLike }>(),
+	save: event<TextDocumentLike>(),
+	close: event<TextDocumentLike>(),
+}
+
+/** Debug session events; tests fire them to drive a launched session. */
+export const debugEvents = {
+	start: event<DebugSessionLike>(),
+	terminate: event<DebugSessionLike>(),
 }
 
 export function resetVscode(): void {
@@ -54,17 +110,25 @@ export function resetVscode(): void {
 	state.commands.clear()
 	state.information.length = 0
 	state.errors.length = 0
+	state.warnings.length = 0
 	state.logs.length = 0
 	state.foldingRanges.length = 0
 	state.codeLenses.length = 0
 	state.formattingProviders.length = 0
 	state.statusBarItems.length = 0
+	state.diagnosticCollections.length = 0
 	state.promptResponse = "Later"
 	state.prompts = 0
+	state.quickPicks = 0
 	state.updates.length = 0
+	for (const events of Object.values(workspaceEvents)) events.listeners.length = 0
+	for (const events of Object.values(debugEvents)) events.listeners.length = 0
+	workspace.textDocuments.length = 0
+	state.extensions.clear()
 	workspace.isTrusted = true
 	window.activeTextEditor = undefined
 	workspace.workspaceFolders = undefined
+	workspace.textDocuments = []
 }
 
 export function setSetting(key: string, value: unknown, scope: Scope = "global"): void {
@@ -81,11 +145,47 @@ export const ProgressLocation = { Notification: 15 }
 
 export const Uri = {
 	file(fsPath: string) {
-		return { fsPath, toString: () => `file://${fsPath}` }
+		return { fsPath, scheme: "file", toString: () => `file://${fsPath}` }
 	},
 	parse(value: string) {
 		return Uri.file(value.replace(/^file:\/\//, ""))
 	},
+}
+
+export const Position = class {
+	constructor(
+		readonly line: number,
+		readonly character: number,
+	) {}
+}
+
+export const Location = class {
+	constructor(
+		readonly uri: ReturnType<typeof Uri.file>,
+		readonly range: RangeShape,
+	) {}
+}
+
+/** Records replace() calls so tests can assert exactly which ranges an edit
+ * would rewrite, keyed by the URI the edit targets.
+ */
+export const WorkspaceEdit = class {
+	private edits = new Map<string, { range: RangeShape; newText: string }[]>()
+
+	replace(uri: ReturnType<typeof Uri.file>, range: RangeShape, newText: string): void {
+		const key = uri.toString()
+		const list = this.edits.get(key) ?? []
+		list.push({ range, newText })
+		this.edits.set(key, list)
+	}
+
+	get(uri: ReturnType<typeof Uri.file>): { range: RangeShape; newText: string }[] {
+		return this.edits.get(uri.toString()) ?? []
+	}
+
+	entries(): [string, { range: RangeShape; newText: string }[]][] {
+		return [...this.edits.entries()]
+	}
 }
 
 export const commands = {
@@ -98,13 +198,41 @@ export const commands = {
 	},
 }
 
+export const extensions = {
+	getExtension(id: string) {
+		return state.extensions.get(id)
+	},
+}
+
 export const workspace = {
 	isTrusted: true,
 	workspaceFolders: undefined as { uri: ReturnType<typeof Uri.file> }[] | undefined,
+	textDocuments: [] as TextDocumentLike[],
 	getWorkspaceFolder(_uri: unknown) {
 		return undefined
 	},
 	onDidGrantWorkspaceTrust(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidOpenTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.open.event(callback)
+	},
+	onDidChangeTextDocument(callback: Listener<{ document: TextDocumentLike }>) {
+		return workspaceEvents.change.event(callback)
+	},
+	onDidSaveTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.save.event(callback)
+	},
+	onDidCloseTextDocument(callback: Listener<TextDocumentLike>) {
+		return workspaceEvents.close.event(callback)
+	},
+	onDidChangeWorkspaceFolders(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidCreateFiles(_callback: () => void) {
+		return { dispose() {} }
+	},
+	onDidDeleteFiles(_callback: () => void) {
 		return { dispose() {} }
 	},
 	onDidChangeConfiguration(
@@ -161,6 +289,22 @@ export const FoldingRange = class {
 export const FoldingRangeKind = { Comment: 1, Imports: 2 }
 
 export const languages = {
+	createDiagnosticCollection(_name?: string) {
+		const entries = new Map<string, unknown>()
+		state.diagnosticCollections.push(entries)
+		return {
+			set(uri: { toString(): string }, diagnostics: unknown) {
+				entries.set(uri.toString(), diagnostics)
+			},
+			delete(uri: { toString(): string }) {
+				entries.delete(uri.toString())
+			},
+			clear() {
+				entries.clear()
+			},
+			dispose() {},
+		}
+	},
 	registerFoldingRangeProvider(_selector: unknown, provider: FoldingProvider) {
 		state.foldingRanges.push(provider)
 		return { dispose: () => undefined }
@@ -183,15 +327,55 @@ export const CodeLens = class {
 }
 
 export const Range = class {
-	constructor(
-		readonly startLine: number,
-		readonly startCharacter: number,
-		readonly endLine: number,
-		readonly endCharacter: number,
-	) {}
+	start: { line: number; character: number }
+	end: { line: number; character: number }
+	constructor(a: any, b?: any, c?: number, d?: number) {
+		if (typeof a === "number") {
+			this.start = { line: a, character: b ?? 0 }
+			this.end = { line: c ?? a, character: d ?? b ?? 0 }
+		} else {
+			this.start = { line: a?.line ?? 0, character: a?.character ?? 0 }
+			this.end = {
+				line: b?.line ?? this.start.line,
+				character: b?.character ?? this.start.character,
+			}
+		}
+	}
 }
 
 export const StatusBarAlignment = { Left: 1, Right: 2 }
+
+export const TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 }
+
+export const debug = {
+	onDidStartDebugSession(callback: Listener<DebugSessionLike>) {
+		return debugEvents.start.event(callback)
+	},
+	onDidTerminateDebugSession(callback: Listener<DebugSessionLike>) {
+		return debugEvents.terminate.event(callback)
+	},
+	async startDebugging() {
+		return true
+	},
+	async stopDebugging(): Promise<void> {},
+}
+
+export const tests = {
+	createTestController(_id: string, _label: string) {
+		const items: unknown[] = []
+		return {
+			items,
+			createRunProfile() {},
+			createTestItem() {
+				return {}
+			},
+			createTestRun() {
+				return {}
+			},
+			dispose() {},
+		}
+	},
+}
 
 export const window = {
 	activeTextEditor: undefined as
@@ -244,6 +428,15 @@ export const window = {
 		state.errors.push(message)
 		return undefined
 	},
+	async showWarningMessage(message: string, ..._actions: string[]) {
+		state.warnings.push(message)
+		return undefined
+	},
+	async showQuickPick<T>(items: readonly T[] | Thenable<readonly T[]>, _options?: unknown) {
+		state.quickPicks++
+		void items
+		return undefined as T | undefined
+	},
 	async withProgress<T>(
 		_options: unknown,
 		task: (
@@ -264,4 +457,60 @@ export const window = {
 			},
 		)
 	},
+}
+export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 }
+
+export const CompletionItemKind = {
+	Text: 0,
+	Field: 4,
+	Module: 8,
+	Keyword: 13,
+}
+
+export const CompletionItem = class {
+	label: unknown
+	kind: number | undefined
+	insertText: unknown
+	detail: string | undefined
+	constructor(label: unknown, kind?: number) {
+		this.label = label
+		this.kind = kind
+		this.insertText = undefined
+		this.detail = undefined
+	}
+}
+
+export const Diagnostic = class {
+	severity: number
+	message: string
+	range: any
+	code: unknown
+	source: string | undefined
+	constructor(range: any, message: string, severity?: number) {
+		this.range = range
+		this.message = message
+		this.severity = severity ?? 0
+		this.code = undefined
+		this.source = undefined
+	}
+}
+
+export const Color = class {
+	constructor(
+		readonly red: number,
+		readonly green: number,
+		readonly blue: number,
+		readonly alpha: number,
+	) {}
+}
+
+export const ColorInformation = class {
+	constructor(
+		readonly range: unknown,
+		readonly color: InstanceType<typeof Color>,
+	) {}
+}
+
+export const ColorPresentation = class {
+	constructor(readonly label: string) {}
 }
