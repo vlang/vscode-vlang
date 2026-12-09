@@ -1,20 +1,15 @@
 name: Release
 
-# Tags are bare semver here -- 0.1.15, not v0.1.15 -- even though the release
-# itself is named v0.1.15. Both spellings are matched so the convention can
-# change without the workflow silently never firing; a trigger that never
-# matches is invisible until someone wonders why no release appeared.
 on:
   push:
     tags:
-      - "*.*.*"
-      - "v*.*.*"
-  # So the packaging steps can be exercised without pushing a tag, which is
-  # otherwise the only way to find out whether this file is wrong.
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
 jobs:
   release:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     # A release is written against the tag, so the job needs contents: write.
     # Everything else is read-only, and the checkout is the tagged tree: what
@@ -27,6 +22,14 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - name: Check tagged extension version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
+            exit 1
+          fi
       - name: Install dependencies
         run: npm ci
       # A release is published only from a tree that passed, so the gates run
@@ -40,6 +43,7 @@ jobs:
       - name: Package
         run: npm run package
       - name: Attach the VSIX to the release
+        if: github.ref_type == 'tag'
         run: |
           # The tag may arrive with no release yet (a maintainer pushed it), or
           # with one already created on GitHub by tagging a release. Both land
@@ -50,3 +54,35 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Store the VSIX for Marketplace publishing
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: extension-vsix
+          path: ./*.vsix
+          if-no-files-found: error
+          overwrite: true
+
+  marketplace:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install VSCE from the lockfile
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: extension-vsix
+          path: ${{ runner.temp }}/extension-vsix
+      - name: Publish the VSIX to the VS Code Marketplace
+        run: ./node_modules/.bin/vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/extension-vsix/*.vsix

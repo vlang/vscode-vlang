@@ -74,7 +74,7 @@ export async function gatherEnvironment(
 	}
 }
 
-/** `V: Show Environment Status`
+/** `Vlang: Show Environment Status`
  *
  * Shows which `v` and which VLS the extension resolved, what versions they
  * report, and whether the server is running. The answer is written to a document
