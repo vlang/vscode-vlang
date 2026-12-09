@@ -83,6 +83,13 @@ export interface VmlStyleRule {
 	declarations: Record<string, string>
 	/** Zero-based line of the rule header, for hover ranges. */
 	line: number
+	/**
+	 * Index of the declaring node in the target's ancestor chain, set by
+	 * `collectRules(nodes, target)`. A sheet styles only its own subtree, so
+	 * a rule is in scope for an ancestor at this depth or deeper. Absent when
+	 * rules were collected without a target.
+	 */
+	scopeDepth?: number
 }
 
 /**
@@ -94,10 +101,20 @@ export interface VmlThemeVariables {
 	dark: Record<string, string>
 }
 
-/** All variable scopes in effect for a block, mirroring UI2's Stylesheet maps. */
-export interface VmlVariables extends VmlThemeVariables {
+/** The variables one node's stylesheets contribute, in UI2's three maps. */
+export interface VmlVariableScope extends VmlThemeVariables {
 	/** Mode-agnostic `@var`/`--var` values. */
 	values: Record<string, string>
+}
+
+/** All variable scopes in effect for a block, mirroring UI2's Stylesheet maps. */
+export interface VmlVariables extends VmlVariableScope {
+	/**
+	 * The scope chain, outermost first, set by `collectVariables`. The flat
+	 * maps above cannot express which scope won, which an ancestor's own
+	 * hover needs; consumers that ignore this field keep the merged view.
+	 */
+	scopes?: VmlVariableScope[]
 }
 
 /**
@@ -370,8 +387,14 @@ function parseCompound(part: string): VmlSelectorPart | undefined {
 		return { kind: "*", id: "", className: "", pseudos: [] }
 	}
 	const kindMatch = part.match(/^([A-Za-z_][A-Za-z0-9_]*)/)
-	const kind = kindMatch?.[1] ?? ""
+	let kind = kindMatch?.[1] ?? ""
 	let rest = kind ? part.slice(kind.length) : part
+	// The universal selector is a kind like any other, so `*:first-child`
+	// keeps its pseudo suffixes instead of being rejected as `*` alone was.
+	if (!kind && rest.startsWith("*")) {
+		kind = "*"
+		rest = rest.slice(1)
+	}
 	let id = ""
 	const classes: string[] = []
 	const pseudos: VmlPseudo[] = []
@@ -1204,6 +1227,7 @@ function normalizeRules(rules: VmlStyleRule[]): VmlStyleRule[] {
 			condition: typeof rule.condition === "string" ? rule.condition : "",
 			declarations: rule.declarations ?? {},
 			line: rule.line ?? 0,
+			scopeDepth: rule.scopeDepth,
 		}
 	})
 }
@@ -1394,17 +1418,27 @@ export function collectRules(nodes: VmlNode[], target?: VmlNode): VmlStyleRule[]
 		}
 	}
 	if (target) {
-		const findPath = (node: VmlNode, inherited: VmlStyleRule[]): VmlStyleRule[] | undefined => {
-			const scoped = [...inherited, ...ownRules(node)]
+		const findPath = (
+			node: VmlNode,
+			inherited: VmlStyleRule[],
+			depth: number,
+		): VmlStyleRule[] | undefined => {
+			// Tag each rule with its declaring node's depth: a sheet is in
+			// scope only for that node's subtree, so an ancestor evaluated
+			// during hover must ignore sheets declared below it.
+			const scoped = [
+				...inherited,
+				...ownRules(node).map((rule) => ({ ...rule, scopeDepth: depth })),
+			]
 			if (node === target) return scoped
 			for (const child of node.children) {
-				const found = findPath(child, scoped)
+				const found = findPath(child, scoped, depth + 1)
 				if (found) return found
 			}
 			return undefined
 		}
 		for (const node of nodes) {
-			const found = findPath(node, [])
+			const found = findPath(node, [], 0)
 			if (found) return found
 		}
 		return []
@@ -1470,33 +1504,45 @@ function authoredThemeVariables(node: VmlNode): VmlThemeVariables {
 
 /** All variable scopes in effect for a tree (ancestor chain plus own, inner wins). */
 export function collectVariables(nodes: VmlNode[], target?: VmlNode): VmlVariables {
-	const ownVars = (node: VmlNode): VmlVariables => ({
+	const ownVars = (node: VmlNode): VmlVariableScope => ({
 		values: authoredVariables(node),
 		...authoredThemeVariables(node),
 	})
-	const merge = (into: VmlVariables, from: VmlVariables): void => {
-		Object.assign(into.values, from.values)
+	// UI2 searches scopes innermost-first, so the nearest scope defining a name
+	// decides it: a plain value there shadows an outer theme value in both
+	// modes, while a theme-only value leaves the other mode to outer scopes.
+	const merge = (into: VmlVariableScope, from: VmlVariableScope): void => {
+		for (const [key, value] of Object.entries(from.values)) {
+			into.values[key] = value
+			delete into.light[key]
+			delete into.dark[key]
+		}
 		Object.assign(into.light, from.light)
 		Object.assign(into.dark, from.dark)
 	}
 	if (target) {
-		const path = ancestorsOf(nodes, target)
-		const merged: VmlVariables = { values: {}, light: {}, dark: {} }
-		for (const ancestor of path) {
-			merge(merged, ownVars(ancestor))
+		const path = [...ancestorsOf(nodes, target), target]
+		const scopes = path.map(ownVars)
+		const merged: VmlVariables = { values: {}, light: {}, dark: {}, scopes }
+		for (const scope of scopes) {
+			merge(merged, scope)
 		}
-		merge(merged, ownVars(target))
 		return merged
 	}
-	const merged: VmlVariables = { values: {}, light: {}, dark: {} }
+	const scopes: VmlVariableScope[] = []
 	const visit = (node: VmlNode): void => {
-		merge(merged, ownVars(node))
+		scopes.push(ownVars(node))
 		for (const child of node.children) {
 			visit(child)
 		}
 	}
 	for (const node of nodes) {
 		visit(node)
+	}
+	// Without a target there is no ancestor chain, so no scope order to keep.
+	const merged: VmlVariables = { values: {}, light: {}, dark: {} }
+	for (const scope of scopes) {
+		merge(merged, scope)
 	}
 	return merged
 }
@@ -2129,9 +2175,26 @@ export function resolvedDeclarations(
 ): Record<string, string> {
 	const normalized = normalizeRules(rules)
 	const matched = matchingRules(node, normalized, ancestors)
-	const resolveWith = (scoped: Record<string, string>): Record<string, string> => {
+	// The variables in effect at `depth` in the ancestor chain (0 = outermost)
+	// for one color mode. With the scope chain this follows UI2: nearest scope
+	// wins, and inside it the mode-specific value beats the plain one. The flat
+	// maps remain the answer for callers that pass variables by hand.
+	const scopedVariables = (depth: number, dark: boolean): Record<string, string> => {
+		if (!variables.scopes) {
+			return dark
+				? { ...variables.values, ...variables.dark }
+				: { ...variables.values, ...variables.light }
+		}
+		const out: Record<string, string> = {}
+		for (const scope of variables.scopes.slice(0, depth + 1)) {
+			Object.assign(out, scope.values)
+			Object.assign(out, dark ? scope.dark : scope.light)
+		}
+		return out
+	}
+	const resolveWith = (dark: boolean): Record<string, string> => {
 		const merged: Record<string, string> = {}
-		const vars: Record<string, string> = { ...scoped }
+		const vars: Record<string, string> = {}
 		// Custom properties inherit down the tree: a rule matching an ancestor
 		// contributes its `--var` declarations to the hovered node even though it
 		// does not match the node itself. Walk outermost first so nearer
@@ -2142,7 +2205,13 @@ export function resolvedDeclarations(
 			if (!ancestor) {
 				continue
 			}
-			for (const rule of matchingRules(ancestor, normalized, ancestors.slice(0, index))) {
+			Object.assign(vars, scopedVariables(index, dark))
+			// A sheet styles only its own subtree: rules declared below this
+			// ancestor must not style it.
+			const inScope = normalized.filter(
+				(rule) => rule.scopeDepth === undefined || rule.scopeDepth <= index,
+			)
+			for (const rule of matchingRules(ancestor, inScope, ancestors.slice(0, index))) {
 				for (const [key, value] of Object.entries(rule.declarations)) {
 					if (key.startsWith("--")) {
 						vars[key] = resolveValue(unquote(value), vars)
@@ -2150,6 +2219,7 @@ export function resolvedDeclarations(
 				}
 			}
 		}
+		Object.assign(vars, scopedVariables(ancestors.length, dark))
 		// Only custom properties are restored: a `--var` on the element beats an
 		// inherited one, while theme-scoped `@var`s outrank plain authored values.
 		for (const [key, value] of Object.entries(authoredVariables(node))) {
@@ -2210,14 +2280,11 @@ export function resolvedDeclarations(
 	const hasThemes =
 		Object.keys(variables.light).length > 0 || Object.keys(variables.dark).length > 0
 	if (!hasThemes) {
-		return resolveWith(variables.values)
+		return resolveWith(false)
 	}
 	// UI2 picks one mode at runtime (`StyleMatchEnv.dark`); a hover has no
 	// application mode, so resolve both and show each conditional value.
-	return mergeThemedValues(
-		resolveWith({ ...variables.values, ...variables.light }),
-		resolveWith({ ...variables.values, ...variables.dark }),
-	)
+	return mergeThemedValues(resolveWith(false), resolveWith(true))
 }
 
 /**

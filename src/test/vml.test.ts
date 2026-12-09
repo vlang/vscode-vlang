@@ -796,3 +796,54 @@ describe("VML PR-640 review fixes", () => {
 		assert.ok(hover.includes("#111111 (light) / #222222 (dark)"))
 	})
 })
+
+describe("VML scope precedence (review findings)", () => {
+	it("does not let a descendant sheet style its ancestor", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle { button { color: var(--brand, blue); } }\n\tView {\n\t\tStyle { screen { --brand: red; } }\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const view = nodes[0]?.children[0]
+		const button = view?.children[0]
+		assert.ok(button)
+		const rules = collectRules(nodes, button)
+		const resolved = resolvedDeclarations(
+			button,
+			rules,
+			ancestorsOf(nodes, button),
+			collectVariables(nodes, button),
+		)
+		assert.strictEqual(resolved["color"], "blue")
+	})
+
+	it("keeps the pseudo of a universal selector", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle { *:first-child { color: red; } }\n\tButton { id: target }\n}",
+		)
+		const button = nodes[0]?.children[0]
+		assert.ok(button)
+		const resolved = resolvedDeclarations(button, collectRules(nodes, button))
+		assert.strictEqual(resolved["color"], "red")
+	})
+
+	it("prefers the nearer plain variable over an outer themed one", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\tlight { @brand: red; }\n\t\tdark { @brand: black; }\n\t\tbutton { color: @brand; }\n\t}\n\tView {\n\t\tStyle { @brand: blue; }\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const view = nodes[0]?.children[0]
+		const button = view?.children[0]
+		assert.ok(button)
+		const vars = collectVariables(nodes, button)
+		// The nearer plain value shadows the outer themed one in the flat view
+		// too, so consumers that ignore the scope chain see the same answer.
+		assert.strictEqual(vars.values["@brand"], "blue")
+		assert.strictEqual(vars.light["@brand"], undefined)
+		assert.strictEqual(vars.dark["@brand"], undefined)
+		const resolved = resolvedDeclarations(
+			button,
+			collectRules(nodes, button),
+			ancestorsOf(nodes, button),
+			vars,
+		)
+		assert.strictEqual(resolved["color"], "blue")
+	})
+})
