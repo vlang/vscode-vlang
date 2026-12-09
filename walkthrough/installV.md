@@ -10,7 +10,7 @@ v version
 ```
 
 If that prints a version, you are done. If it says the command was not found,
-run **V: Show V version** from the Command Palette — the extension will tell you
+run **Vlang: Show V version** from the Command Palette — the extension will tell you
 whether it found a compiler and offer to install one if it did not.
 
 The compiler is a single binary with no runtime dependencies, and `v up` updates

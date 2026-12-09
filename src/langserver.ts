@@ -212,7 +212,7 @@ export class VlsManager implements vscode.Disposable {
 					this.crashTimes = this.crashTimes.filter((time) => now - time < 180_000)
 					if (this.crashTimes.length >= 5) {
 						throw new Error(
-							"The server repeatedly crashed. Check the output, then run V: Restart VLS.",
+							"The server repeatedly crashed. Check the output, then run Vlang: Restart VLS.",
 						)
 					}
 					this.crashTimes.push(now)

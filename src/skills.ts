@@ -81,7 +81,7 @@ async function report(title: string, run: Run): Promise<void> {
 	)
 }
 
-/** `V: Show V Agent Skill Status` */
+/** `Vlang: Show V Agent Skill Status` */
 async function showStatus(): Promise<void> {
 	const folder = activeFolder()
 	if (!folder) {
@@ -161,7 +161,7 @@ function renderCatalog(catalog: SkillCatalog): string {
 	return lines.join("\n")
 }
 
-/** `V: Update V Agent Skills` */
+/** `Vlang: Update V Agent Skills` */
 async function updateSkills(
 	folder: WorkspaceFolder,
 	vCommand: string,
@@ -204,7 +204,7 @@ async function pickScope(projectDir: string): Promise<SkillScope | undefined> {
 	return choice?.scope
 }
 
-/** `V: Install V Agent Skills` */
+/** `Vlang: Install V Agent Skills` */
 async function installSkills(): Promise<void> {
 	const folder = activeFolder()
 	if (!folder) {
@@ -273,7 +273,7 @@ async function installSkills(): Promise<void> {
 	}
 }
 
-/** `V: Remove V Agent Skills` */
+/** `Vlang: Remove V Agent Skills` */
 async function removeSkills(): Promise<void> {
 	const folder = activeFolder()
 	if (!folder) {
