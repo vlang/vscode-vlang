@@ -37,7 +37,9 @@
 		"test:vscode": "npm run build && esbuild src/test/vscode.integration.ts --bundle --external:vscode --platform=node --target=node24 --format=cjs --outfile=out/test/vscode.integration.js && node scripts/test-vscode.cjs",
 		"vscode:prepublish": "npm run build:prod",
 		"package": "npm run build:prod && vsce package",
-		"test:grammar": "vscode-tmgrammar-test source.v -g syntaxes/v.tmLanguage.json  syntaxes/tests/*.v",
+		"test:grammar": "npm run test:grammar:v && npm run test:grammar:vss && npm run test:grammar:vml",
+		"test:grammar:v": "vscode-tmgrammar-test source.v -g syntaxes/v.tmLanguage.json  syntaxes/tests/*.v",
+		"test:grammar:vss": "vscode-tmgrammar-test syntaxes/tests/*.vss -g syntaxes/vss.tmLanguage.json",
 		"test:grammar:vml": "vscode-tmgrammar-test syntaxes/tests/*.vml -g syntaxes/vml.tmLanguage.json"
 	},
 	"keywords": [
@@ -71,6 +73,10 @@
 			{
 				"language": "v",
 				"path": "snippets/veb.json"
+			},
+			{
+				"language": "vss",
+				"path": "snippets/vss.json"
 			}
 		],
 		"languages": [
@@ -91,6 +97,17 @@
 					"light": "./icons/v.svg",
 					"dark": "./icons/v.svg"
 				}
+			},
+			{
+				"id": "vss",
+				"aliases": [
+					"VSS",
+					"vss"
+				],
+				"extensions": [
+					".vss"
+				],
+				"configuration": "language-configuration.vss.json"
 			},
 			{
 				"id": "v.mod",
@@ -123,6 +140,11 @@
 			}
 		],
 		"grammars": [
+			{
+				"language": "vss",
+				"scopeName": "source.vss",
+				"path": "syntaxes/vss.tmLanguage.json"
+			},
 			{
 				"language": "vml",
 				"scopeName": "text.vml",
@@ -497,7 +519,8 @@
 			"files.associations": {
 				"*.vhtml": "html",
 				"*.vtml": "html",
-				"*.vml": "vml"
+				"*.vml": "vml",
+				"*.vss": "vss"
 			}
 		},
 		"keybindings": [
@@ -508,199 +531,204 @@
 		],
 		"commands": [
 			{
+				"command": "v.showCommands",
+				"title": "Show Commands",
+				"category": "Vlang"
+			},
+			{
 				"command": "vls.build",
 				"title": "Build",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.run",
 				"title": "Run",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.test",
 				"title": "Test",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.check",
 				"title": "Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.vet",
 				"title": "Vet",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.fmt",
 				"title": "Format Check",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.coverage.clear",
 				"title": "Clear Test Coverage",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.run",
 				"title": "Run current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.fmt",
 				"title": "Format current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.prod",
 				"title": "Build an optimized executable from current file",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateTestFile",
 				"title": "Generate Test File",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.toggleTestFile",
 				"title": "Toggle Test File",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.fillStruct",
 				"title": "Fill Struct Fields",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.sharePlayground",
 				"title": "Share on Playground",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateCOutput",
 				"title": "Generate C Output",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.translateWithC2v",
 				"title": "Translate C File to V with c2v",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateTests",
 				"title": "Generate Tests for Untested Functions",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.ver",
 				"title": "Show V version",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.update",
 				"title": "Update VLS",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.install",
 				"title": "Install or Update V",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.tools.checkForUpdates",
 				"title": "Check for Updates",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.selectExecutable",
 				"title": "Select V executable",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.restart",
 				"title": "Restart VLS",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.generateTest",
 				"title": "Generate Test from Coverage",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.errorLens.toggle",
 				"title": "Toggle Error Lens",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.debugMain",
 				"title": "Debug Main",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateJsonDecoder",
 				"title": "Generate JSON Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateXmlDecoder",
 				"title": "Generate XML Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.generateCsvDecoder",
 				"title": "Generate CSV Decoder",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.convertEncoding",
 				"title": "Convert Selection Encoding",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.organizeImports",
 				"title": "Organize Imports",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpmSearch",
 				"title": "Search VPM Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vpmList",
 				"title": "List Installed VPM Modules",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.install",
 				"title": "Install V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.status",
 				"title": "Show V Agent Skill Status",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.remove",
 				"title": "Remove V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.skills.update",
 				"title": "Update V Agent Skills",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.vls.openOutput",
 				"title": "Open V Language Server Output",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.env.status",
 				"title": "Show Environment Status",
-				"category": "V"
+				"category": "Vlang"
 			}
 		],
 		"menus": {
@@ -718,8 +746,16 @@
 					"when": "editorLangId == v"
 				},
 				{
+					"command": "v.generateTestFile",
+					"when": "editorLangId == v && resourceScheme == file"
+				},
+				{
 					"command": "v.toggleTestFile",
 					"when": "editorLangId == v"
+				},
+				{
+					"command": "v.generateTests",
+					"when": "editorLangId == v && resourceScheme == file"
 				},
 				{
 					"command": "v.generateJsonDecoder",
@@ -1104,14 +1140,14 @@
 	},
 	"devDependencies": {
 		"@types/node": "26",
-		"@types/vscode": "1.145.0",
-		"@typescript-eslint/eslint-plugin": "^8.46",
+		"@types/vscode": "1.140.0",
+		"@typescript-eslint/eslint-plugin": "^8.74",
 		"@typescript-eslint/parser": "^8.46",
 		"@vscode/test-electron": "^3.1.0",
-		"@vscode/vsce": "^4.0.0",
+		"@vscode/vsce": "^4.1.1",
 		"esbuild": "^0.28.2",
 		"eslint": "^9.37.0",
-		"globals": "^15.9.0",
+		"globals": "^17.14.0",
 		"markdownlint-cli": "^0.50.0",
 		"prettier": "^3.6.2",
 		"typescript": "^5.9.3",

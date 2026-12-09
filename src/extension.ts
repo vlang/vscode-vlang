@@ -5,6 +5,7 @@ import {
 	registerVmlHover,
 } from "commands"
 import { registerCodeActions } from "./codeActions"
+import { registerCommandPicker } from "./commandPicker"
 import { createExtensionAPI } from "./extensionAPI"
 import { vDocumentSelector } from "./documentSelector"
 import { registerDebugger } from "./debugger"
@@ -88,6 +89,7 @@ async function startVls(taskManager: VTaskManager): Promise<boolean> {
 export async function activate(context: ExtensionContext): Promise<void> {
 	// Register output channels so users can open them even without VLS.
 	context.subscriptions.push(outputChannel, vlsOutputChannel)
+	registerCommandPicker(context)
 	const taskManager = registerVTasks(context)
 
 	// Register the debugger so a V program can be launched under gdb. The compile
@@ -234,7 +236,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				return
 			}
 			// A failed start keeps the trigger: the next V document retries,
-			// and V: Restart VLS is always available in between.
+			// and Vlang: Restart VLS is always available in between.
 			if (await startVls(taskManager)) {
 				vlsRetry?.dispose()
 				vlsRetry = undefined

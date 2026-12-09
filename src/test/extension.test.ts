@@ -8,6 +8,9 @@ import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
+import type { ExtensionContext } from "vscode"
+import { commandCategory, registerCommandPicker } from "../commandPicker"
+import { commands, resetVscode } from "./fixtures/vscode"
 import {
 	activeBuildTaskSpec,
 	activeRunTaskSpec,
@@ -134,6 +137,31 @@ describe("VLS VS Code extension", () => {
 		// The extension does not contribute the `c` language, so the extension is
 		// what gates this command rather than a language ID that may not exist.
 		assert.strictEqual(paletteGate("v.translateWithC2v"), "resourceExtname == .c")
+	})
+
+	it("opens the Command Palette filtered to the Vlang commands", async (t) => {
+		resetVscode()
+		t.after(resetVscode)
+		registerCommandPicker({ subscriptions: [] } as unknown as ExtensionContext)
+		const quickOpen = t.mock.fn()
+		commands.registerCommand("workbench.action.quickOpen", quickOpen)
+
+		await commands.executeCommand("v.showCommands")
+
+		assert.deepStrictEqual(quickOpen.mock.calls[0]?.arguments, [">Vlang: "])
+	})
+
+	it("puts every contributed command in the Vlang category", () => {
+		// One shared category lets a user list them all by typing `vlang` in the
+		// Command Palette; a single-letter category is buried by fuzzy matches.
+		const contributed = readManifest().contributes.commands as {
+			command: string
+			category?: string
+		}[]
+		assert.deepStrictEqual(
+			contributed.filter(({ category }) => category !== commandCategory),
+			[],
+		)
 	})
 
 	it("covers unsaved, diff and v.mod documents with V features", () => {

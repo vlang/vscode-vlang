@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Vlang: Show Commands**, which opens the Command Palette filtered to this
+  extension's commands.
 - **V: Toggle Test File**, which walks the `foo.v` / `foo_test.v` pairing in both
   directions: from a source file it opens its test file, and from a `_test.v` file
   it opens the source beside it. Generating a test file only ever created the far
@@ -128,6 +130,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hangs on, and none of them was reachable from the extension before. Each works
   on the active file when one is open, and on the workspace otherwise, and all
   three surface through the `vls` problem matcher.
+
+### Changed
+
+- Commands are now in the `Vlang` category instead of `V`. Typing `vlang` in the
+  Command Palette lists them all, and a short abbreviation such as `vlfo` or `vlr`
+  brings one to the top. A one-letter category could not be filtered on, so the
+  commands were scattered among fuzzy matches from other extensions.
 
 ### Fixed
 
