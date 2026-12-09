@@ -3,7 +3,14 @@ import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
-import { describeServer, executableIdentity, mcpServerArgs, parseToolCatalog } from "../mcpProbe"
+import {
+	answerWithin,
+	describeServer,
+	executableIdentity,
+	McpToolCatalog,
+	mcpServerArgs,
+	parseToolCatalog,
+} from "../mcpProbe"
 
 /** Two lines from `v mcp tools`, one read-only and one that writes. */
 const catalogSample = [
@@ -92,6 +99,45 @@ describe("V MCP server", () => {
 			describeServer("app", catalog, true).split(",")[0],
 			describeServer("app", catalog, false).split(",")[0],
 		)
+	})
+
+	it("does not wait for a slow compiler, and reports its answer when it arrives", async () => {
+		// A first `v mcp tools` compiles the MCP tool, which takes far longer than
+		// the editor should block. The wait ends, but the work is not cancelled:
+		// its answer must still reach the caller, or the next attempt restarts it.
+		let resolveProbe!: (catalog: McpToolCatalog | undefined) => void
+		const probe = new Promise<McpToolCatalog | undefined>((resolve) => {
+			resolveProbe = resolve
+		})
+		const late: McpToolCatalog[] = []
+		assert.deepStrictEqual(await answerWithin(probe, 1, (catalog) => late.push(catalog)), {
+			waiting: true,
+		})
+		assert.deepStrictEqual(late, [])
+		resolveProbe({ tools: ["v_check"], writers: [] })
+		await new Promise((done) => setImmediate(done))
+		assert.deepStrictEqual(late, [{ tools: ["v_check"], writers: [] }])
+	})
+
+	it("returns a fast answer without a late callback", async () => {
+		const catalog = { tools: ["v_check"], writers: [] }
+		let late = 0
+		assert.deepStrictEqual(await answerWithin(Promise.resolve(catalog), 10_000, () => late++), {
+			value: catalog,
+			waiting: false,
+		})
+		assert.strictEqual(late, 0)
+	})
+
+	it("treats a quick no as final rather than as still waiting", async () => {
+		// A compiler without `v mcp` exits at once. Waiting for a late answer
+		// that will never come would keep the folder looking merely slow.
+		let late = 0
+		assert.deepStrictEqual(
+			await answerWithin(Promise.resolve(undefined), 10_000, () => late++),
+			{ waiting: false },
+		)
+		assert.strictEqual(late, 0)
 	})
 
 	it("tells a replaced compiler apart from the one that was probed", () => {

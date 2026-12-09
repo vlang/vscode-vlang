@@ -4,6 +4,8 @@ import * as vscode from "vscode"
 import { ConfigurationChangeEvent, ExtensionContext, WorkspaceFolder, workspace } from "vscode"
 import { log } from "./logger"
 import {
+	answerWithin,
+	BoundedAnswer,
 	describeServer,
 	ExecutableIdentity,
 	executableIdentity,
@@ -18,8 +20,16 @@ const execFile = promisify(_execFile)
 
 const PROVIDER_ID = "vCompiler"
 
-/** How long to wait for `v mcp tools` before giving up on this compiler. */
+/** How long to wait for `v mcp tools` before answering without a server.
+ *
+ * This is not a deadline for the compiler. A first probe builds the MCP tool,
+ * which can take minutes; the probe keeps running and the provider is asked
+ * again when it answers. This is only how long the editor waits before moving on.
+ */
 const probeTimeoutMs = 10_000
+
+/** A ceiling on one probe, so a wedged compiler cannot keep the cache forever. */
+const probeBuildTimeoutMs = 300_000
 
 /** One probe result per compiler path.
  *
@@ -44,8 +54,12 @@ async function probeCatalog(vCommand: string): Promise<McpToolCatalog | undefine
 		// The configured compiler may be a `.bat`/`.cmd` launcher, which Node
 		// cannot spawn directly on Windows; the launch goes through `cmd.exe`.
 		const launch = processLaunchCommand(vCommand, ["mcp", "tools"])
+		// The first probe on a compiler that has never built its tools compiles
+		// the MCP server. Killing that at `probeTimeoutMs` would discard the work
+		// and repeat it on every attempt, so the hard ceiling is much larger: the
+		// caller only stops waiting, and hears the answer when it arrives.
 		const { stdout } = await execFile(launch.command, launch.args, {
-			timeout: probeTimeoutMs,
+			timeout: probeBuildTimeoutMs,
 			windowsVerbatimArguments: launch.windowsVerbatimArguments,
 		})
 		return parseToolCatalog(stdout)
@@ -62,11 +76,14 @@ function sameIdentity(
 	return current?.mtimeMs === cached?.mtimeMs && current?.size === cached?.size
 }
 
-function catalogFor(vCommand: string): Promise<McpToolCatalog | undefined> {
+function catalogFor(
+	vCommand: string,
+	onLateAnswer: () => void,
+): Promise<BoundedAnswer<McpToolCatalog>> {
 	const identity = executableIdentity(vCommand)
 	const cached = catalogCache.get(vCommand)
 	if (cached && sameIdentity(identity, cached.identity)) {
-		return cached.catalog
+		return answerWithin(cached.catalog, probeTimeoutMs, onLateAnswer)
 	}
 	// Only a compiler that actually answered is trusted: a failure is the case
 	// where the answer changes — the user installs a newer V while the session
@@ -83,7 +100,7 @@ function catalogFor(vCommand: string): Promise<McpToolCatalog | undefined> {
 		return catalog
 	})
 	catalogCache.set(vCommand, { catalog: pending, identity })
-	return pending
+	return answerWithin(pending, probeTimeoutMs, onLateAnswer)
 }
 
 /** Stop trusting a probe.
@@ -160,11 +177,18 @@ export function registerMcpServers(context: ExtensionContext): void {
 			provideMcpServerDefinitions: async () => {
 				const definitions = []
 				for (const { folder, vCommand, root, readOnly } of foldersToServe()) {
-					const catalog = await catalogFor(vCommand)
-					if (!catalog) {
-						log(`No MCP server for ${folder.name}: this V has no \`v mcp\`.`)
+					const probe = await catalogFor(vCommand, () => changed.fire())
+					if (!probe.value) {
+						// A slow compiler is not an old one: the build is still running
+						// and the change event above asks again once it has answered.
+						log(
+							probe.waiting
+								? `No MCP server for ${folder.name} yet: ${vCommand} is still building its MCP tools.`
+								: `No MCP server for ${folder.name}: this V has no \`v mcp\`.`,
+						)
 						continue
 					}
+					const catalog = probe.value
 					// `cwd` is a property rather than a constructor argument, and the
 					// environment is left alone so the server inherits the extension host's.
 					const definition = new vscode.McpStdioServerDefinition(
