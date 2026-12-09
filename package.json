@@ -696,27 +696,27 @@
 			{
 				"command": "vls.showReferences",
 				"title": "Show References",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.showImplementations",
 				"title": "Show Implementations",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.showFields",
 				"title": "Show Fields",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.showInheritors",
 				"title": "Show Inheritors",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "vls.showSuperinterfaces",
 				"title": "Show Superinterfaces",
-				"category": "V"
+				"category": "Vlang"
 			},
 			{
 				"command": "v.showCommands",
