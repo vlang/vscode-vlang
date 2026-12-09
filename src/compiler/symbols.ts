@@ -168,6 +168,10 @@ export function isDeclarationOccurrence(
 	const suffix = lineText.slice(occurrence.character + word.length)
 	if (declarationKeyword.test(prefix)) return true
 	if (/^\s*:=/.test(suffix)) return true
+	// A word in the left-hand side of a tuple binding is a declaration too:
+	// `value, other := pair()` and `for value, other in pairs`. Its suffix
+	// starts with a comma, which the single-name checks above miss.
+	if (/^\s*,(?:\s*[A-Za-z_]\w*\s*,?)*\s*(?::=|\bin\b)/.test(suffix)) return true
 	if (/\bfor\s+(?:[A-Za-z_]\w*\s*,\s*)?$/.test(prefix) && /^\s+in\b/.test(suffix)) return true
 	// A parameter in a single-line function signature.
 	if (/\bfn\b[^(]*\([^)]*$/.test(prefix) && /^\s*(?:[A-Za-z_][\w.\[\]&?!]*|[,)])/.test(suffix)) {

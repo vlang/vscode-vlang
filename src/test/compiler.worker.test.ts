@@ -237,6 +237,31 @@ describe("compiler worker mirror and cache", () => {
 		)
 	})
 
+	// Finding 4852807604: a tuple binding is a declaration too. Counting only
+	// `value :=` missed `value, other := pair()`, so renaming alpha's value
+	// rewrote beta to `other, other := pair()`.
+	it("declines rename when a tuple declaration shares the word", () => {
+		const file = path.join(root, "main.v")
+		const text = [
+			"fn pair() (int, int) { return 1, 2 }",
+			"fn alpha() {",
+			"    value := 3",
+			"    println(value)",
+			"}",
+			"fn beta() {",
+			"    value, other := pair()",
+			"    println(value + other)",
+			"}",
+		].join("\n")
+		fs.writeFileSync(file, text)
+		setOpenDocuments(openDocument(file, text))
+		const w = worker()
+		assert.equal(
+			w.rename(uri(file), new Position(2, 4) as unknown as vscode.Position, "renamed"),
+			null,
+		)
+	})
+
 	it("renames code references but never comments or string contents", () => {
 		const file = path.join(root, "main.v")
 		const text = [

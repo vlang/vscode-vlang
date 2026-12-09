@@ -39,6 +39,17 @@ function debugSessionName(filePath: string): string {
 	return `Debug ${path.basename(filePath)}`
 }
 
+/** A name unique to one launch.
+ *
+ * The basename alone collides for `/a/main_test.v` and `/b/main_test.v`, and a
+ * leftover session of the same name could settle the wrong wait. The counter
+ * keeps the name unique per launch while still surviving configuration
+ * resolution, which is the only field the wait can match on.
+ */
+export function uniqueDebugSessionName(filePath: string, sequence: number): string {
+	return `${debugSessionName(filePath)} #${sequence}`
+}
+
 /** The V tests in a workspace, shown in the Test Explorer.
  *
  * A test is a `test_`-prefixed function in a `_test.v` file. There is no test
@@ -54,6 +65,7 @@ export class VTestExplorer implements vscode.Disposable {
 	private readonly items = new Map<string, vscode.TestItem>()
 	private readonly disposables: vscode.Disposable[] = []
 	private refreshPending: Promise<void> = Promise.resolve()
+	private debugSessionCounter = 0
 
 	constructor() {
 		this.controller = vscode.tests.createTestController("v", "V")
@@ -422,11 +434,13 @@ export class VTestExplorer implements vscode.Disposable {
 				: undefined
 			// The wait is set up before the launch: the session's start event can
 			// fire while `startDebugging` is still resolving.
-			const waiting = this.waitForDebugSession(filePath, token)
+			this.debugSessionCounter++
+			const sessionName = uniqueDebugSessionName(filePath, this.debugSessionCounter)
+			const waiting = this.waitForDebugSession(sessionName, token)
 			const launched = await vscode.debug.startDebugging(folder, {
 				type: "v",
 				request: "launch",
-				name: debugSessionName(filePath),
+				name: sessionName,
 				program: filePath,
 				...(environment ? { environment } : {}),
 			})
@@ -457,21 +471,21 @@ export class VTestExplorer implements vscode.Disposable {
 		run.end()
 	}
 
-	/** Wait until the debug session for a file ends or the run is cancelled.
+	/** Wait until the debug session launched as `name` ends or the run is cancelled.
 	 *
 	 * The session is tracked by id, not by `configuration.program`: the V debug
 	 * provider compiles the test file and both launch branches replace
 	 * `program` with the temporary binary, so the source path in the launch
-	 * request never appears in the resolved configuration. The name survives
-	 * resolution and ties the started session to this wait; a session that
+	 * request never appears in the resolved configuration. The per-launch
+	 * unique name survives resolution and ties the started session to this
+	 * wait, so a leftover same-named session cannot settle it; a session that
 	 * terminates before the caller awaits is recorded as terminated instead of
 	 * being missed.
 	 */
 	private waitForDebugSession(
-		filePath: string,
+		name: string,
 		token: vscode.CancellationToken,
 	): { done: Promise<void>; dispose(): void } {
-		const name = debugSessionName(filePath)
 		let targetId: string | undefined
 		let terminated = false
 		let settled = false
