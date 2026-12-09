@@ -38,8 +38,8 @@ is opened.
 
 The VLS owner version-gates the server, serializes starts and restarts,
 recovers a crashed server, and reports the state on the status bar.
-`V: Restart VLS` restarts it; `V: Open V Language Server Output` shows
-its log. An unsupported server version offers `V: Update VLS` when the
+`Vlang: Restart VLS` restarts it; `Vlang: Open V Language Server Output` shows
+its log. An unsupported server version offers `Vlang: Update VLS` when the
 server names itself VLS, otherwise it points at the settings.
 
 The available VLS settings are:
@@ -65,28 +65,28 @@ effective until replaced by the corresponding `v.*` settings.
 
 ### Build, run, and test
 
-Use `V: Build`, `V: Run`, or `V: Test` in the Command Palette, or select a V
-task from `Tasks: Run Task`. Build, Run, and Test operate on the workspace;
+Use `Vlang: Build`, `Vlang: Run`, or `Vlang: Test` in the Command Palette, or
+select a V task from `Tasks: Run Task`. Build, Run, and Test operate on the workspace;
 Run uses the active V module or script when one is open, and Test uses the
 active `_test.v` file. The extension saves modified V files in the target
 before running.
 
-`V: Run current file` uses the same run task. For a `.v` file, it runs the
-containing module; for a `.vsh` file, it runs the script. `V: Build an
+`Vlang: Run current file` uses the same run task. For a `.v` file, it runs the
+containing module; for a `.vsh` file, it runs the script. `Vlang: Build an
 optimized executable from current file` builds the active file with `v -prod`.
 
 VLS CodeLens actions such as `Run Main`, `Run File`, and `Run Test` use the
 same tasks. Test runs collect coverage by default. Covered executable lines
 are highlighted green and uncovered lines red. Click the coverage status
-item or run `V: Clear Test Coverage` to remove the highlights.
+item or run `Vlang: Clear Test Coverage` to remove the highlights.
 
 Three more tasks run the gates that the rest of a change hangs on. Each works on
 the active file when one is open, and on the workspace otherwise.
 
-- `V: Check` runs `v -check`, which type-checks without producing a binary
-- `V: Vet` runs `v vet -W`, which reports suspicious constructs and treats
+- `Vlang: Check` runs `v -check`, which type-checks without producing a binary
+- `Vlang: Vet` runs `v vet -W`, which reports suspicious constructs and treats
   warnings as errors, so it is the one to use in CI
-- `V: Format Check` runs `v fmt -verify`, which reports whether the formatter
+- `Vlang: Format Check` runs `v fmt -verify`, which reports whether the formatter
   would change anything
 
 All three surface through the `vls` problem matcher, so a failure lands in the
@@ -94,17 +94,17 @@ Problems panel at the right line rather than only in the task output.
 
 ### Tests: generate, toggle, fill, explore
 
-- **V: Generate Test File** creates the `_test.v` file beside the source with
+- **Vlang: Generate Test File** creates the `_test.v` file beside the source with
   one `test_` function per public function, each with a placeholder assertion.
   It asks before overwriting an existing test file.
-- **V: Toggle Test File** jumps both directions: from a source file it opens
+- **Vlang: Toggle Test File** jumps both directions: from a source file it opens
   its `_test.v` file, and from a `_test.v` file it opens the source beside it.
-- **V: Generate Tests for Untested Functions** plans new tests from a coverage
+- **Vlang: Generate Tests for Untested Functions** plans new tests from a coverage
   run: point `v.vls.coverageDirectory` (or `vls.json`) at a `v -coverage`
   directory and it appends one `test_` per untested function.
-- **V: Generate Test from Coverage** asks the running VLS (`vls.generateTest`,
+- **Vlang: Generate Test from Coverage** asks the running VLS (`vls.generateTest`,
   via `v cover --write-tests`) to write tests for the active file.
-- **V: Fill Struct Fields** fills an empty `Name{}` literal with the fields
+- **Vlang: Fill Struct Fields** fills an empty `Name{}` literal with the fields
   of the `struct Name` declared in the same file.
 - Every `_test.v` file also appears in the Test Explorer, with one item per
   `test_` function. Running a test from there executes `v test` on its file with
@@ -113,7 +113,7 @@ Problems panel at the right line rather than only in the task output.
 
 ### Editor helpers: Error Lens, paths, import cost
 
-- **Error Lens** (`v.errorLens.*`, `V: Toggle Error Lens`) decorates V
+- **Error Lens** (`v.errorLens.*`, `Vlang: Toggle Error Lens`) decorates V
   diagnostics inline: full-line backgrounds per severity, problem-range
   highlights, and the message appended at the end of the line. Settings:
   `enabled`, `enabledDiagnosticLevels` (`error`, `warning`, `info`, `hint`),
@@ -153,9 +153,9 @@ auto-detected) or in dedicated `.jsx`/`.tsx` files.
 
 ### Data tools: decoders, encodings, C interop
 
-- On a JSON file, **V: Generate JSON Decoder** infers V structs for the
+- On a JSON file, **Vlang: Generate JSON Decoder** infers V structs for the
   document and opens them as an untitled V file, with a decode example
-  using `json2`. **V: Generate XML Decoder** and **V: Generate CSV
+  using `json2`. **Vlang: Generate XML Decoder** and **V: Generate CSV
   Decoder** do the same from XML (strict subset, struct shape only —
   vlib has no struct decoder, so the example loads the document for the
   query API) and CSV (columns typed across rows) files. TOML and YAML
@@ -164,34 +164,34 @@ auto-detected) or in dedicated `.jsx`/`.tsx` files.
 - Protobuf, ASN.1, PEM, CBOR and raw binary payloads carry no field
   names without a schema, so struct inference does not apply to them;
   base64, hex, base32 and base58 are encodings, covered by
-  **V: Convert Selection Encoding** instead.
-- **V: Generate C Output** saves the active file, then shows the C the
+  **Vlang: Convert Selection Encoding** instead.
+- **Vlang: Generate C Output** saves the active file, then shows the C the
   compiler emits for it (`v -o - <file>`); V compiles files rather than
   standard input, so an unsaved buffer cannot be translated as-is.
-- **V: Translate C File to V with c2v** translates the active `.c` file,
+- **Vlang: Translate C File to V with c2v** translates the active `.c` file,
   offering to install `c2v` when it is missing.
-- **V: Organize Imports** sorts (and de-duplicates, where safe) the import
-  block; **V: Fill Struct Fields** is also available as a refactor action.
+- **Vlang: Organize Imports** sorts (and de-duplicates, where safe) the import
+  block; **Vlang: Fill Struct Fields** is also available as a refactor action.
 - Hovering a non-decimal literal (`0x`, `0o`, `0b`) shows its decimal value.
 
 ### VPM and playground
 
-- **V: Search VPM Modules**, **V: List Installed VPM Modules** search and list
-  modules from the V package manager.
-- **V: Share on Playground** posts the active file to the V playground share
+- **Vlang: Search VPM Modules**, **Vlang: List Installed VPM Modules** search and
+  list modules from the V package manager.
+- **Vlang: Share on Playground** posts the active file to the V playground share
   API and copies/opens the link.
 
 ### Toolchain: install, update, status
 
-- **V: Install or Update V** and **V: Update VLS** build the pinned revision
+- **Vlang: Install or Update V** and **Vlang: Update VLS** build the pinned revision
   from source (managed builds, preferred over PATH once installed).
-- **V: Select V executable** picks between the configured value, the compiler
+- **Vlang: Select V executable** picks between the configured value, the compiler
   on PATH, and a managed build.
-- **V: Show V version** prints `v version`.
-- **V: Show Environment Status** reports which `v` and which VLS the extension
+- **Vlang: Show V version** prints `v version`.
+- **Vlang: Show Environment Status** reports which `v` and which VLS the extension
   resolved, what versions they report, and whether the server is running. The
   answer is written to a document so it can be copied into a bug report.
-- **V: Check for Updates** checks once a day (workspace trust required).
+- **Vlang: Check for Updates** checks once a day (workspace trust required).
 - Settings: `v.tools.updateChannel` (`master` follows the latest commit,
   `release` follows the latest tag), `v.tools.checkForUpdates`.
 - The status bar shows the resolved V and VLS separately, because VLS can be
@@ -256,12 +256,12 @@ lands in the repository and is shared with your team; a user install lands in
 
 The extension adds commands around that rather than a copy of it:
 
-- `V: Install V Agent Skills` reads the compiler's catalog, lets you pick skills
+- `Vlang: Install V Agent Skills` reads the compiler's catalog, lets you pick skills
   and a scope, and runs the install
-- `V: Show V Agent Skill Status` says what is installed where and which copies
+- `Vlang: Show V Agent Skill Status` says what is installed where and which copies
   have fallen behind the compiler's
-- `V: Update V Agent Skills` refreshes the ones that have
-- `V: Remove V Agent Skills` removes installed skills per scope
+- `Vlang: Update V Agent Skills` refreshes the ones that have
+- `Vlang: Remove V Agent Skills` removes installed skills per scope
   (`v skills remove`, new in recent V)
 
 Nothing is overwritten silently. `v skills add` refuses to replace an installed
@@ -300,45 +300,48 @@ in Visual Studio Code (`File -> Auto Save`) when using this extension.
 
 ## Commands
 
-Open the Command Palette (`Ctrl+Shift+P` or `Cmd+Shift+P` on macOS) and run
-`V: Show Commands` to search and run the V commands available in the current
-editor context.
+Every command is in the `Vlang` category. Open the Command Palette
+(`Ctrl+Shift+P` or `Cmd+Shift+P` on macOS) and type `vlang` to list them all, or
+a few more letters to jump to one: `vlfo` finds `Vlang: Format current file` and
+`vlr` finds `Vlang: Run`. `Vlang: Show Commands` opens the palette with that
+filter already typed. Commands that need a particular file, such as a V or JSON
+file, are listed only while one is active.
 
-- `V: Build`, `V: Run`, and `V: Test`
-- `V: Check`, `V: Vet`, and `V: Format Check`
-- `V: Run current file`
-- `V: Format current file`
-- `V: Build an optimized executable from current file`
-- `V: Generate Test File`
-- `V: Toggle Test File`
-- `V: Generate Tests for Untested Functions`
-- `V: Generate Test from Coverage`
-- `V: Fill Struct Fields`
-- `V: Organize Imports`
-- `V: Clear Test Coverage`
-- `V: Debug Main`
-- `V: Generate JSON Decoder`
-- `V: Generate XML Decoder`
-- `V: Generate CSV Decoder`
-- `V: Convert Selection Encoding`
-- `V: Generate C Output`
-- `V: Translate C File to V with c2v`
-- `V: Share on Playground`
-- `V: Search VPM Modules`
-- `V: List Installed VPM Modules`
-- `V: Install V Agent Skills`
-- `V: Show V Agent Skill Status`
-- `V: Update V Agent Skills`
-- `V: Remove V Agent Skills`
-- `V: Toggle Error Lens`
-- `V: Show V version`
-- `V: Select V executable`
-- `V: Install or Update V`
-- `V: Update VLS`
-- `V: Restart VLS`
-- `V: Open V Language Server Output`
-- `V: Show Environment Status`
-- `V: Check for Updates`
+- `Vlang: Build`, `Vlang: Run`, and `Vlang: Test`
+- `Vlang: Check`, `Vlang: Vet`, and `Vlang: Format Check`
+- `Vlang: Run current file`
+- `Vlang: Format current file`
+- `Vlang: Build an optimized executable from current file`
+- `Vlang: Generate Test File`
+- `Vlang: Toggle Test File`
+- `Vlang: Generate Tests for Untested Functions`
+- `Vlang: Generate Test from Coverage`
+- `Vlang: Fill Struct Fields`
+- `Vlang: Organize Imports`
+- `Vlang: Clear Test Coverage`
+- `Vlang: Debug Main`
+- `Vlang: Generate JSON Decoder`
+- `Vlang: Generate XML Decoder`
+- `Vlang: Generate CSV Decoder`
+- `Vlang: Convert Selection Encoding`
+- `Vlang: Generate C Output`
+- `Vlang: Translate C File to V with c2v`
+- `Vlang: Share on Playground`
+- `Vlang: Search VPM Modules`
+- `Vlang: List Installed VPM Modules`
+- `Vlang: Install V Agent Skills`
+- `Vlang: Show V Agent Skill Status`
+- `Vlang: Update V Agent Skills`
+- `Vlang: Remove V Agent Skills`
+- `Vlang: Toggle Error Lens`
+- `Vlang: Show V version`
+- `Vlang: Select V executable`
+- `Vlang: Install or Update V`
+- `Vlang: Update VLS`
+- `Vlang: Restart VLS`
+- `Vlang: Open V Language Server Output`
+- `Vlang: Show Environment Status`
+- `Vlang: Check for Updates`
 
 ## Debug the extension
 

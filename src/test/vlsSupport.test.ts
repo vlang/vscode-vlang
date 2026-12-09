@@ -94,7 +94,7 @@ describe("supported VLS installations", () => {
 		)
 		assert.equal(error.updatable, true)
 		assert.match(error.message, /VLS 0\.0\.2/)
-		assert.match(error.message, /Install or Update VLS/)
+		assert.match(error.message, /Vlang: Update VLS/)
 	})
 
 	it("reads the version from the executable with its configured launcher arguments", async () => {

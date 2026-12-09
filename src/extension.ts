@@ -230,7 +230,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				return
 			}
 			// A failed start keeps the trigger: the next V document retries,
-			// and V: Restart VLS is always available in between.
+			// and Vlang: Restart VLS is always available in between.
 			if (await startVls(taskManager)) {
 				vlsRetry?.dispose()
 				vlsRetry = undefined
