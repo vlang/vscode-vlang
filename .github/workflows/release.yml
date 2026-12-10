@@ -1,5 +1,15 @@
 name: Release
 
+# Tags are bare semver here -- 0.1.15, not v0.1.15 -- even though the release
+# itself is named v0.1.15. Both spellings are matched so the convention can
+# change without the workflow silently never firing; a trigger that never
+# matches is invisible until someone wonders why no release appeared.
+# Pre-releases use a hyphen-suffixed tag on the same numeric base
+# (e.g. 0.3.1-rc.1 for package.json 0.3.1): package.json stays numeric because
+# the Marketplace rejects semver prerelease versions, and the workflow builds a
+# pre-release-marked VSIX for those tags. Following the Marketplace guidance,
+# stable releases use an even minor and prereleases use an odd minor, so a
+# version number can never be both a prerelease and a stable release.
 on:
   push:
     tags:
@@ -7,69 +17,20 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
+# Least privilege: nothing in this workflow runs with implicit token scopes.
+permissions: {}
+
 jobs:
-  release:
+  build:
+    # A deleted tag must not run the pipeline (upstream's guard).
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
-    # A release is written against the tag, so the job needs contents: write.
-    # Everything else is read-only, and the checkout is the tagged tree: what
-    # gets published is what CI already verified on that SHA.
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Check tagged extension version
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(node -p 'require("./package.json").version')
-          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
-            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
-            exit 1
-          fi
-      - name: Install dependencies
-        run: npm ci
-      # A release is published only from a tree that passed, so the gates run
-      # again here rather than being assumed from the earlier CI run.
-      - name: Run tests
-        run: npm test
-      - name: Run grammar tests
-        run: npm run test:grammar
-      - name: Build
-        run: npm run build
-      - name: Package
-        run: npm run package
-      - name: Attach the VSIX to the release
-        if: github.ref_type == 'tag'
-        run: |
-          # The tag may arrive with no release yet (a maintainer pushed it), or
-          # with one already created on GitHub by tagging a release. Both land
-          # the same way: create if absent, then upload.
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          fi
-          gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Store the VSIX for Marketplace publishing
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
-        with:
-          name: extension-vsix
-          path: ./*.vsix
-          if-no-files-found: error
-          overwrite: true
-
-  marketplace:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: release
-    runs-on: ubuntu-latest
+    # Build/test/package only: no write permissions and no registry secrets.
+    # Publishing happens in the separate `publish` job below, which consumes
+    # the packaged VSIX artifact.
     permissions:
       contents: read
-      id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -78,11 +39,163 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-      - name: Install VSCE from the lockfile
-        run: npm ci --ignore-scripts
-      - uses: actions/download-artifact@v8
+      - name: Install dependencies
+        run: npm ci
+      - name: Check tag matches package.json version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "${pkg%%-*}" ]; then
+            echo "package.json version $pkg has a hyphen suffix; the Marketplace rejects semver prerelease versions. Keep package.json numeric (e.g. 0.3.0)."
+            exit 1
+          fi
+          minor="$(printf '%s' "$pkg" | cut -d. -f2)"
+          if [ "$tag" = "$pkg" ]; then
+            if [ $((minor % 2)) -ne 0 ]; then
+              echo "Stable release $pkg uses an odd minor; VS Code recommends even minors for stable releases (e.g. 0.2.0) and odd minors for prereleases (e.g. 0.3.0)."
+              exit 1
+            fi
+            echo "PRE_RELEASE=" >> "$GITHUB_ENV"
+          elif [ "${tag%%-*}" = "$pkg" ] && [ "$tag" != "${tag%%-*}" ]; then
+            if [ $((minor % 2)) -eq 0 ]; then
+              echo "Prerelease $pkg uses an even minor; VS Code recommends odd minors for prereleases (e.g. 0.3.0) and even minors for stable releases (e.g. 0.2.0)."
+              exit 1
+            fi
+            echo "PRE_RELEASE=--pre-release" >> "$GITHUB_ENV"
+          else
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg (expected $pkg, or $pkg-<suffix> for pre-releases)"
+            exit 1
+          fi
+        if: startsWith(github.ref, 'refs/tags/')
+      - name: Ensure prerelease version is not already published
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && env.PRE_RELEASE != ''
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          # Allow reruns of the exact same tag (idempotent).
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; treating as rerun, skipping published-version check."
+            exit 0
+          fi
+          # Detect a repeated RC that reuses an already-published numeric version:
+          # rc.2 with the same package.json as rc.1 would otherwise pass with
+          # --skip-duplicate and silently leave the gallery unchanged.
+          published="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}}") || echo "")"
+          if [ "$published" = "$pkg" ]; then
+            echo "Version $pkg is already published to Open VSX; bump package.json for this prerelease (a distinct numeric version is required per RC)."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Run tests
+        run: npm test
+      - name: Run grammar tests
+        run: npm run test:grammar
+      - name: Build
+        run: npm run build
+      - name: Package
+        run: |
+          if [ -n "$PRE_RELEASE" ]; then
+            npm run build:prod && npx --no-install vsce package --pre-release
+          else
+            npm run package
+          fi
+      - name: Require green CI on the tagged SHA
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
+          conclusion=""
+          for _ in $(seq 1 180); do
+            conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json status,conclusion --jq 'if (.[0].status // "") == "completed" then (.[0].conclusion // "") else "pending" end')"
+            if [ "$conclusion" != "pending" ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$conclusion" != 'success' ]; then
+            echo "No successful CI run for tag $GITHUB_REF_NAME ($sha); refusing to publish (got: '${conclusion:-none}')."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...master" --jq '.status')"
+          if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+            echo "Tag $GITHUB_REF_NAME points at $sha, which is not on master (compare status: '${status:-none}'); refusing to publish."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Upload VSIX artifact
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
         with:
-          name: extension-vsix
-          path: ${{ runner.temp }}/extension-vsix
-      - name: Publish the VSIX to the VS Code Marketplace
-        run: ./node_modules/.bin/vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/extension-vsix/*.vsix
+          name: vsix
+          path: ./*.vsix
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # Publishing (and release creation) needs write access and registry
+    # secrets; isolated from the build job so install/build/test code never
+    # runs with them.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix
+          path: .
+      - name: Determine pre-release status
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "$tag" = "$pkg" ]; then
+            echo "PRE_RELEASE=" >> "$GITHUB_ENV"
+          elif [ "${tag%%-*}" = "$pkg" ] && [ "$tag" != "${tag%%-*}" ]; then
+            echo "PRE_RELEASE=--pre-release" >> "$GITHUB_ENV"
+          else
+            echo "Unexpected tag $GITHUB_REF_NAME for package $pkg" >&2
+            exit 1
+          fi
+      - name: Attach the VSIX to the release
+        if: github.ref_type == 'tag'
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if [ -n "$PRE_RELEASE" ]; then
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --prerelease
+            else
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+            fi
+          else
+            is_prerelease="$(gh release view "$GITHUB_REF_NAME" --json isPrerelease --jq '.isPrerelease')"
+            if [ -n "$PRE_RELEASE" ] && [ "$is_prerelease" != "true" ]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease
+            elif [ -z "$PRE_RELEASE" ] && [ "$is_prerelease" = "true" ]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease=false
+            fi
+          fi
+          gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # This branch keeps the PAT-based publishing that also covers Open VSX
+      # and prereleases; upstream's separate OIDC `marketplace` job would
+      # publish the same VSIX a second time.
+      - name: Publish to Visual Studio Marketplace
+        run: npx --no-install vsce publish --packagePath ./*.vsix --skip-duplicate
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Publish to Open VSX
+        run: npx --no-install ovsx publish --packagePath ./*.vsix --skip-duplicate
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}

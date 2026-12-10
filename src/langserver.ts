@@ -16,6 +16,8 @@ import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
 import type { ToolName } from "./toolInstallation"
 import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
+import { handleVlsNavigationCommand } from "./vlsNavigation"
+import { newVlsSettingsOverrides } from "./vlsSettings"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
 	return migratedSetting(
@@ -55,6 +57,13 @@ function migratedArraySetting(
 
 async function sendSettings(client: LanguageClient): Promise<void> {
 	const folder = vscode.workspace.workspaceFolders?.[0]?.uri
+	// VLS also reads the native `vls` section through workspace/configuration.
+	// Include it in our snapshot so a later didChangeConfiguration cannot clear
+	// values the user set there; the extension's own `v.vls` keys win.
+	const features = {
+		...newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls", folder)),
+		...newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls", folder)),
+	}
 	const inlayHints = {
 		enabled: featureEnabled("inlayHints.enabled"),
 		variableTypes: migratedSetting(
@@ -77,6 +86,7 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 	await client.sendNotification("workspace/didChangeConfiguration", {
 		settings: {
 			vls: {
+				...features,
 				inlayHints,
 				diagnostics: { enabled: featureEnabled("diagnostics") },
 				defines: migratedArraySetting("v.vls", "defines", "vls", "defines", folder),
@@ -326,7 +336,13 @@ export class VlsManager implements vscode.Disposable {
 						await runCodeLensCommand(name, commandArgs, this.tasks)
 						return undefined
 					}
-					return (await next(name, commandArgs)) as unknown
+					// vls.generateTest is a server-side lens: forward it unchanged.
+					return await handleVlsNavigationCommand(
+						name,
+						commandArgs,
+						(command, args) => next(command, args) as Promise<unknown>,
+						nextClient.protocol2CodeConverter,
+					)
 				},
 			},
 		}

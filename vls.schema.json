@@ -1,0 +1,126 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VLS project configuration",
+  "description": "Per-project settings of the V Language Server, read from a project's vls.json.",
+  "type": "object",
+  "properties": {
+    "defines": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Compile-time defines a check runs with: [\"-d\", \"flag\"] or [\"-dflag\"]."
+    },
+    "inlayHints": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the editor shows inlay type and parameter hints in this project."
+    },
+    "diagnostics": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the editor runs compile-time diagnostics for this project's files."
+    },
+    "semanticTokens": {
+      "type": "string",
+      "enum": ["full", "syntax", "none"],
+      "default": "full",
+      "description": "Token detail: full includes source-based identifier classification; syntax retains keyword, comment, string, number, and macro categories; none returns no semantic tokens."
+    },
+    "callHierarchy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Enable incoming and outgoing call-hierarchy queries independently.",
+      "properties": {
+        "incoming": { "type": "boolean", "default": true },
+        "outgoing": { "type": "boolean", "default": true }
+      }
+    },
+    "codeLens": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Master and runnable lens switches. Navigation lens categories are configured in presentation.",
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "run": { "type": "boolean", "default": true },
+        "tests": { "type": "boolean", "default": true }
+      }
+    },
+    "inspections": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Supplemental server inspections. Disabling these checks retains compiler diagnostics; unused-parameter inspection is opt-in.",
+      "properties": {
+        "unusedParameter": { "type": "boolean", "default": false },
+        "unusedVariable": { "type": "boolean", "default": true },
+        "unusedImport": { "type": "boolean", "default": true },
+        "mutReceiver": { "type": "boolean", "default": true }
+      }
+    },
+    "codeActions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional action groups. Each group is enabled by default and still requires a supported source form.",
+      "properties": {
+        "makePublic": { "type": "boolean", "default": true },
+        "implementInterface": { "type": "boolean", "default": true },
+        "generateConstructor": { "type": "boolean", "default": true },
+        "extractInterface": { "type": "boolean", "default": true },
+        "generateStr": { "type": "boolean", "default": true },
+        "convertIfToMatch": { "type": "boolean", "default": true },
+        "addMissingMatchArms": { "type": "boolean", "default": true },
+        "makeMutable": { "type": "boolean", "default": true },
+        "addAttributes": { "type": "boolean", "default": true },
+        "removeUnusedImports": { "type": "boolean", "default": true }
+      }
+    },
+    "coverageDirectory": {
+      "type": "string",
+      "description": "A coverage directory a test run recorded with `v -coverage`. It is what the generate-test code actions read to tell which functions are untested."
+    },
+    "presentation": {
+      "type": "object",
+      "description": "Additional hints and navigation lenses. Editor settings override each project option separately.",
+      "additionalProperties": false,
+      "properties": {
+        "constantTypes": { "type": "boolean", "default": true },
+        "enumValues": { "type": "boolean", "default": true },
+        "rangeBounds": { "type": "boolean", "default": true },
+        "implicitErrors": { "type": "boolean", "default": true },
+        "anonymousReturns": { "type": "boolean", "default": true },
+        "structFieldNames": { "type": "boolean", "default": true },
+        "structFieldOrder": { "type": "boolean", "default": true },
+        "referenceLenses": { "type": "boolean", "default": true },
+        "implementationLenses": { "type": "boolean", "default": true },
+        "inheritorLenses": { "type": "boolean", "default": true },
+        "superinterfaceLenses": { "type": "boolean", "default": true },
+        "structFieldLenses": { "type": "boolean", "default": true },
+        "structFieldLensThreshold": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Minimum declared field count for a struct field-count lens; zero preserves lenses for every struct."
+        }
+      }
+    },
+    "vdocindex": {
+      "type": "object",
+      "description": "Optional VDocIndex documentation. Executable selection is editor/environment only.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": { "type": "boolean", "default": false },
+        "path": { "type": "string", "description": "Local JSON export, relative to the project root." },
+        "replace": { "type": "boolean", "default": false },
+        "packages": { "type": "boolean", "default": true },
+        "max_age_days": { "type": "integer", "minimum": 0, "maximum": 36500, "default": 0 },
+        "package_dirs": { "type": "array", "items": { "type": "string" }, "maxItems": 32 },
+        "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 300000 }
+      }
+    },
+    "ownership": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run compiler checks with `-ownership` for this project. Ownership checking is opt-in; normal projects leave it off.",
+      "markdownDescription": "Run compiler checks with `-ownership` for this project. Ownership checking is opt-in; normal projects leave it off."
+    }
+  }
+}
