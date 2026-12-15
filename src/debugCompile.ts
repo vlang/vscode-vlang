@@ -205,8 +205,10 @@ export function quoteRemoteShellArgument(value: string): string {
  * corrupt the arguments instead of preserving them.
  */
 function pipeRunsRemoteShell(pipeProgram: string): boolean {
+	// Normalize Windows separators first: the configured path may be a
+	// Windows path even when the extension host runs on a POSIX platform.
 	const name = path
-		.basename(pipeProgram)
+		.basename(pipeProgram.replace(/\\/g, "/"))
 		.toLowerCase()
 		.replace(/\.exe$/, "")
 	return name === "ssh" || name === "plink"
