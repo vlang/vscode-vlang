@@ -32,7 +32,7 @@ jobs:
         # glob is not expanded there, so `actionlint .github/workflows/*.yml` would
         # ask it to read a filename containing an asterisk. A new workflow file has
         # to be added here.
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/docs_ci.yml .github/workflows/dap-verify.yml .github/workflows/release.yml
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/docs_ci.yml .github/workflows/release.yml
       - name: Install dependencies
         run: npm ci
       - name: Run tests
@@ -41,6 +41,24 @@ jobs:
         run: npm run build
       - name: VSCE package
         run: npm run package
+
+  dap-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb
+      - name: Assert gdb is DAP-capable
+        run: gdb --batch -ex 'python print("ok")'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run DAP verification
+        run: node scripts/verify-dap.mjs
 
   code-style:
     runs-on: ubuntu-latest
