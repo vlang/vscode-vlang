@@ -9,7 +9,9 @@
 	"engines": {
 		"vscode": "^1.140.0"
 	},
-	"extensionPack": [],
+	"extensionPack": [
+		"ms-vscode.cpptools"
+	],
 	"homepage": "https://vlang.io/",
 	"bugs": {
 		"url": "https://github.com/vlang/vscode-vlang/issues"
