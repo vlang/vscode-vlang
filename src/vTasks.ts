@@ -13,7 +13,7 @@ import {
 	workspaceTaskSpec,
 } from "./taskSpec"
 import { configuredCommand, resolvedCommand, serverCommand } from "./vCommand"
-import { effectiveToolSetting } from "./managedTools"
+import { vSettingFor } from "./vExecutable"
 import { CoverageDecorationController } from "./coverageDecoration"
 import { coverageArgsForRun } from "./coverageProfile"
 import {
@@ -21,7 +21,6 @@ import {
 	processLaunchCommand,
 	processTreeKillCommand,
 } from "./processExecution"
-import { migratedSetting } from "./settings"
 
 interface VTaskDefinition extends vscode.TaskDefinition {
 	type: "v"
@@ -150,10 +149,7 @@ class VProcessTerminal implements vscode.Pseudoterminal {
 }
 
 function vCommandSetting(folder?: vscode.WorkspaceFolder): string {
-	return effectiveToolSetting(
-		"v",
-		migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder?.uri),
-	)
+	return vSettingFor(folder)
 }
 
 function configuredVCommand(folder?: vscode.WorkspaceFolder): string {

@@ -2,6 +2,7 @@ import * as path from "path"
 import * as vscode from "vscode"
 import { managedToolExecutable } from "./managedTools"
 import { isExecutable, findInPath, resetPathLookupCache } from "./vCommand"
+import { vSettingFor } from "./vExecutable"
 
 /** What the picker can offer, as the inputs a decision needs.
  *
@@ -64,9 +65,7 @@ export function executableCandidates(inputs: ExecutablePickerInputs): Executable
 /** The V compiler in use, and the two alternatives to offer for it. */
 function readPickerInputs(folder?: vscode.WorkspaceFolder): ExecutablePickerInputs {
 	return {
-		configured: vscode.workspace
-			.getConfiguration("v", folder)
-			.get<string>("executablePath", "v"),
+		configured: vSettingFor(folder),
 		onPath: findInPath("v"),
 		managed: managedToolExecutable("v"),
 	}

@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
+import { resolvedVCommandFor } from "./vExecutable"
 
 /** What the status bar item reports.
  *
@@ -86,11 +87,16 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
  * shows the same answer the tasks would act on, and the above stays testable.
  */
 function resolveToolState(tool: "v" | "vls", folder?: vscode.WorkspaceFolder): StatusBarState {
-	const configured =
-		tool === "v"
-			? migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder?.uri)
-			: migratedSetting("v.vls", "command", "vls", "command", "", folder?.uri)
-	const resolved = effectiveToolSetting(tool, configured)
+	if (tool === "v") {
+		// The same resolution every task and run uses, so the bar reports the
+		// executable the user actually gets, not the raw setting.
+		const executable = resolvedVCommandFor(folder)
+		return executable
+			? { status: "found", tool, name: executable }
+			: { status: "missing", tool, name: "" }
+	}
+	const configured = migratedSetting("v.vls", "command", "vls", "command", "", folder?.uri)
+	const resolved = effectiveToolSetting("vls", configured)
 	return resolved.trim() === ""
 		? { status: "missing", tool, name: "" }
 		: { status: "found", tool, name: resolved }

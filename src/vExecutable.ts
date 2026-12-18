@@ -1,13 +1,28 @@
 import * as path from "path"
 import { WorkspaceFolder } from "vscode"
+import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
 import { configuredCommand, resolvedCommand } from "./vCommand"
 
-/** The `v` compiler to use for a folder.
+/** The configured `v` setting for a folder.
  *
- * Resolved the way VLS and the tasks resolve it, including the settings kept from
- * the former VLS extension, so a user who pointed `v.executablePath` somewhere
- * once gets the same compiler everywhere.
+ * Includes the settings kept from the former VLS extension and this machine's
+ * managed installation, so every consumer - tasks, commands, the server, the
+ * status bar and the extension API - reads the same value.
+ */
+export function vSettingFor(folder?: WorkspaceFolder): string {
+	return effectiveToolSetting(
+		"v",
+		migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder?.uri),
+	)
+}
+
+/** The resolved `v` executable for a folder, or undefined when it does not resolve. */
+export function resolvedVCommandFor(folder?: WorkspaceFolder): string | undefined {
+	return resolvedCommand(vSettingFor(folder), folder?.uri.fsPath)
+}
+
+/** The `v` compiler to use for a folder.
  *
  * A folder is required rather than taken from the active editor, because the
  * features that use this can serve more than one folder at a time, and a server
@@ -18,7 +33,7 @@ import { configuredCommand, resolvedCommand } from "./vCommand"
  * setting that is blank.
  */
 export function vCommandFor(folder: WorkspaceFolder): string {
-	const configured = migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder.uri)
+	const configured = vSettingFor(folder)
 	return (
 		resolvedCommand(configured, folder.uri.fsPath) ??
 		configuredCommand(configured, folder.uri.fsPath)
@@ -36,7 +51,7 @@ export function vCommandForProgram(programPath: string, folder?: WorkspaceFolder
 	if (folder) {
 		return vCommandFor(folder)
 	}
-	const configured = migratedSetting("v", "executablePath", "vls", "vCommand", "v", undefined)
+	const configured = vSettingFor()
 	const cwd = path.dirname(programPath)
 	return resolvedCommand(configured, cwd) ?? configuredCommand(configured, cwd)
 }
