@@ -246,8 +246,9 @@ function main() {
 			{ stdio: "inherit", timeout: 300_000 },
 		)
 		if (client.error || client.status !== 0) {
+			// Fall through to the exit below: returning here would skip it and
+			// report success despite the failed DAP client.
 			exitCode = typeof client.status === "number" && client.status !== 0 ? client.status : 1
-			return
 		}
 	} catch (error) {
 		if (!(error instanceof VerifyFailure)) {
