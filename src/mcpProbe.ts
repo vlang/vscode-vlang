@@ -117,6 +117,29 @@ export function executableIdentity(executable: string): ExecutableIdentity | und
 	}
 }
 
+/** Whether two identities name the same executable bytes. */
+export function sameExecutableIdentity(
+	current: ExecutableIdentity | undefined,
+	cached: ExecutableIdentity | undefined,
+): boolean {
+	return current?.mtimeMs === cached?.mtimeMs && current?.size === cached?.size
+}
+
+/** Whether a finished probe still describes the executable at its path.
+ *
+ * A cold probe can run for minutes while the compiler is rebuilt or replaced
+ * in place. Its answer then belongs to the binary that started it, so it must
+ * not be cached as the answer of the one now at the path.
+ */
+export function probeIdentityHeld(
+	started: ExecutableIdentity | undefined,
+	settled: ExecutableIdentity | undefined,
+): boolean {
+	return (
+		started !== undefined && settled !== undefined && sameExecutableIdentity(started, settled)
+	)
+}
+
 export interface McpServerOptions {
 	/** The workspace folder the server resolves relative paths against. */
 	root: string

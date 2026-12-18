@@ -10,6 +10,7 @@ import {
 	McpToolCatalog,
 	mcpServerArgs,
 	parseToolCatalog,
+	probeIdentityHeld,
 } from "../mcpProbe"
 
 /** Two lines from `v mcp tools`, one read-only and one that writes. */
@@ -138,6 +139,18 @@ describe("V MCP server", () => {
 			{ waiting: false },
 		)
 		assert.strictEqual(late, 0)
+	})
+
+	it("does not pin a probe's answer to a compiler replaced while it ran", () => {
+		// A cold probe can compile for minutes; if V is replaced meanwhile, the
+		// answer describes the old binary and must not be cached as the new one's.
+		const started = { mtimeMs: 1_000, size: 42 }
+		assert.strictEqual(probeIdentityHeld(started, { mtimeMs: 1_000, size: 42 }), true)
+		assert.strictEqual(probeIdentityHeld(started, { mtimeMs: 2_000, size: 42 }), false)
+		assert.strictEqual(probeIdentityHeld(started, { mtimeMs: 1_000, size: 43 }), false)
+		// A compiler that vanished, or never statted, pins nothing.
+		assert.strictEqual(probeIdentityHeld(started, undefined), false)
+		assert.strictEqual(probeIdentityHeld(undefined, started), false)
 	})
 
 	it("tells a replaced compiler apart from the one that was probed", () => {

@@ -12,6 +12,8 @@ import {
 	McpToolCatalog,
 	mcpServerArgs,
 	parseToolCatalog,
+	probeIdentityHeld,
+	sameExecutableIdentity,
 } from "./mcpProbe"
 import { processLaunchCommand } from "./processExecution"
 import { vCommandFor } from "./vExecutable"
@@ -43,7 +45,6 @@ const catalogCache = new Map<
 	string,
 	{ catalog: Promise<McpToolCatalog | undefined>; identity: ExecutableIdentity | undefined }
 >()
-
 /** Ask a compiler for its MCP tool list.
  *
  * `v mcp` is recent, so a compiler may not have it. Every failure is the same
@@ -69,20 +70,13 @@ async function probeCatalog(vCommand: string): Promise<McpToolCatalog | undefine
 	}
 }
 
-function sameIdentity(
-	current: ExecutableIdentity | undefined,
-	cached: ExecutableIdentity | undefined,
-): boolean {
-	return current?.mtimeMs === cached?.mtimeMs && current?.size === cached?.size
-}
-
 function catalogFor(
 	vCommand: string,
 	onLateAnswer: () => void,
 ): Promise<BoundedAnswer<McpToolCatalog>> {
 	const identity = executableIdentity(vCommand)
 	const cached = catalogCache.get(vCommand)
-	if (cached && sameIdentity(identity, cached.identity)) {
+	if (cached && sameExecutableIdentity(identity, cached.identity)) {
 		return answerWithin(cached.catalog, probeTimeoutMs, onLateAnswer)
 	}
 	// Only a compiler that actually answered is trusted: a failure is the case
@@ -90,7 +84,9 @@ function catalogFor(
 	// is running — and caching it would mute MCP until a restart.
 	const pending = probeCatalog(vCommand).then((catalog) => {
 		const settled = executableIdentity(vCommand)
-		if (catalog === undefined || settled === undefined) {
+		// A cold probe can outlive a compiler update: its answer then belongs
+		// to the binary that started it, so it is not cached as the new one's.
+		if (catalog === undefined || !probeIdentityHeld(identity, settled)) {
 			if (catalogCache.get(vCommand)?.catalog === pending) {
 				catalogCache.delete(vCommand)
 			}
