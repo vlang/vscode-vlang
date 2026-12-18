@@ -3,7 +3,7 @@ import * as path from "path"
 /** Describing the V environment a workspace is using.
  *
  * The formatting is pure so it can be tested without a compiler. The gathering,
- * which runs `v version` and `vls --version`, lives in `envStatus.ts`.
+ * which runs `v version` and `vls --version`, lives in `envStatusCommand.ts`.
  *
  * This answers the question that is otherwise hard to answer when two V
  * extensions exist and either can provide language support: which `v`, which
