@@ -1,6 +1,12 @@
 import * as assert from "assert"
 import { describe, it } from "node:test"
-import { parseInstalledList, parseModuleInfo, parseSearchList, vpmArgs } from "../vpm"
+import {
+	isPlainModuleName,
+	parseInstalledList,
+	parseModuleInfo,
+	parseSearchList,
+	vpmArgs,
+} from "../vpm"
 
 // Real `v search vls` output (C:/Users/MR/v/.bin/v.bat, 2026-10-08).
 const searchVls = [
@@ -159,5 +165,27 @@ describe("vpmArgs", () => {
 		assert.deepStrictEqual(vpmArgs("show", "   "), ["show"])
 		assert.deepStrictEqual(vpmArgs("install"), ["install"])
 		assert.deepStrictEqual(vpmArgs("list", "markdown"), ["list"])
+	})
+})
+
+describe("isPlainModuleName", () => {
+	it("accepts bare and author-qualified module names", () => {
+		assert.strictEqual(isPlainModuleName("markdown"), true)
+		assert.strictEqual(isPlainModuleName("prantlf.json"), true)
+		assert.strictEqual(isPlainModuleName("ui2"), true)
+		assert.strictEqual(isPlainModuleName("vls-2_x"), true)
+	})
+
+	it("rejects anything that could carry shell syntax", () => {
+		// A workspace v.mod can hold any string; the terminal must never run it.
+		assert.strictEqual(isPlainModuleName("x; calc"), false)
+		assert.strictEqual(isPlainModuleName("x && calc"), false)
+		assert.strictEqual(isPlainModuleName("$(calc)"), false)
+		assert.strictEqual(isPlainModuleName("`calc`"), false)
+		assert.strictEqual(isPlainModuleName("x|calc"), false)
+		assert.strictEqual(isPlainModuleName("x\ncalc"), false)
+		assert.strictEqual(isPlainModuleName("https://example.com/x"), false)
+		assert.strictEqual(isPlainModuleName("-flag"), false)
+		assert.strictEqual(isPlainModuleName(""), false)
 	})
 })

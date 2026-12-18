@@ -38,6 +38,7 @@ import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "v
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
 import { CompilerDiagnosticsController } from "./compilerDiagnostics"
+import { isPlainModuleName } from "./vpm"
 import { VlsHealthMonitor } from "./vlsHealth"
 import { runDoctorAsync } from "./doctor"
 import { registerTestGutter } from "./testGutter"
@@ -338,13 +339,21 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		placeHolder: string,
 		preset?: string,
 	): Promise<void> => {
-		const name = await vscode.window.showInputBox({
-			placeHolder,
-			prompt: `Module to ${verb} (v ${cmd})`,
-			value: preset ?? "",
-		})
+		const name = (
+			await vscode.window.showInputBox({
+				placeHolder,
+				prompt: `Module to ${verb} (v ${cmd})`,
+				value: preset ?? "",
+			})
+		)?.trim()
 		if (!name) return
-		await shellOut([cmd, name.trim()])
+		// The preset can come from a workspace's v.mod, and this text is typed
+		// into a terminal: only a plain module name cannot carry shell syntax.
+		if (!isPlainModuleName(name)) {
+			void vscode.window.showErrorMessage(`Not a VPM module name: ${name}`)
+			return
+		}
+		await shellOut([cmd, name])
 	}
 	for (const [cmd, verb, placeHolder] of [
 		["v.vpm.install", "install", "author.module or module"],
