@@ -9,10 +9,10 @@ import {
 	removeManagedInstallation,
 	readManagedToolInstallation,
 	runToolProcess,
-	type ToolName,
 	type ToolProcessOptions,
 	type ToolProcessRunner,
 } from "../toolInstallation"
+import type { ToolName } from "../toolIdentity"
 
 const revision = "0123456789abcdef0123456789abcdef01234567"
 

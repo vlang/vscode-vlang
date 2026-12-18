@@ -3,10 +3,9 @@ import { createHash } from "crypto"
 import { createReadStream, type Dirent, promises as fs } from "fs"
 import * as path from "path"
 import { processLaunchCommand, processTreeKillCommand } from "./processExecution"
+import type { ToolName } from "./toolIdentity"
 import { findInPath } from "./vCommand"
 import { isSupportedVlsVersion, MIN_VLS_VERSION, parseVlsIdentity } from "./toolVersions"
-
-export type ToolName = "v" | "vls"
 
 export interface ToolProcessOptions {
 	cwd: string
