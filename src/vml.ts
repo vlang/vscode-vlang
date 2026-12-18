@@ -1588,7 +1588,8 @@ const vmlTagKinds: Record<string, string> = {
 	popup: "view",
 	scroll: "scroll",
 	safearea: "view",
-	safeviewport: "view",
+	// SafeViewport builds a scroll (safe_viewport wraps scroll_with_mode).
+	safeviewport: "scroll",
 	view: "view",
 	rectangle: "view",
 	label: "label",
@@ -1620,13 +1621,18 @@ const vmlTagKinds: Record<string, string> = {
 	spinner: "dropdown",
 	dropdown: "dropdown",
 	textarea: "text_area",
-	textinput: "text_area",
 	textfield: "text_field",
 }
 
-/** UI2 element kind for a VML tag (unknown/custom tags build as views). */
-function elementKindForTag(tag: string): string {
-	return vmlTagKinds[tag.toLowerCase()] ?? "view"
+/** UI2 element kind for a VML node (unknown/custom tags build as views). */
+function elementKindForTag(node: VmlNode): string {
+	const tag = node.kind.toLowerCase()
+	// TextInput is the one tag whose kind follows a prop: UI2 builds a
+	// text_area when multiline (the default) and a text_field otherwise.
+	if (tag === "textinput") {
+		return node.props["multiline"] === "false" ? "text_field" : "text_area"
+	}
+	return vmlTagKinds[tag] ?? "view"
 }
 
 function partMatches(part: VmlSelectorPart, kind: string, classes: string[], id: string): boolean {
@@ -1678,14 +1684,7 @@ function selectorMatches(
 		matched: VmlNode,
 		matchedAncestors: VmlNode[],
 	): boolean => {
-		if (
-			!partMatches(
-				part,
-				elementKindForTag(matched.kind),
-				nodeClasses(matched),
-				nodeId(matched),
-			)
-		) {
+		if (!partMatches(part, elementKindForTag(matched), nodeClasses(matched), nodeId(matched))) {
 			return false
 		}
 		return !includePseudos || partPseudosMatch(part, matched, matchedAncestors)

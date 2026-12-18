@@ -70,6 +70,50 @@ describe("VML style resolution", () => {
 		)
 	})
 
+	it("matches the element kind UI2 actually builds", () => {
+		// SafeViewport wraps a scroll, and TextInput is a text_area only when
+		// multiline (its default): the type selector must name the real kind.
+		const source = `Screen {
+	Style {
+		scroll { background: #111111; }
+		view { color: #222222; }
+		text_field { background: #333333; }
+		text_area { color: #444444; }
+	}
+	SafeViewport {
+		id: safe
+	}
+	TextInput {
+		id: single
+		multiline: false
+	}
+	TextInput {
+		id: multi
+	}
+}
+`
+		const nodes = parseVml(source)
+		const rules = collectRules(nodes)
+		const screen = nodes[0]
+		assert.ok(screen)
+		const safe = screen.children.find((child) => child.props["id"] === "safe")
+		const single = screen.children.find((child) => child.props["id"] === "single")
+		const multi = screen.children.find((child) => child.props["id"] === "multi")
+		assert.ok(safe && single && multi)
+		assert.deepStrictEqual(
+			matchingRules(safe, rules).map((rule) => rule.kind),
+			["scroll"],
+		)
+		assert.deepStrictEqual(
+			matchingRules(single, rules).map((rule) => rule.kind),
+			["text_field"],
+		)
+		assert.deepStrictEqual(
+			matchingRules(multi, rules).map((rule) => rule.kind),
+			["text_area"],
+		)
+	})
+
 	it("lets inline props win over sheet rules", () => {
 		const nodes = parseVml(counter)
 		const rules = collectRules(nodes)
