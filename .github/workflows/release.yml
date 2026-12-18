@@ -13,8 +13,12 @@ name: Release
 on:
   push:
     tags:
+      # Stable and prerelease tags, bare and v-prefixed: a prerelease is the
+      # numeric base plus a hyphen suffix (0.3.1-rc.1).
       - "[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
   workflow_dispatch:
 
 # Least privilege: nothing in this workflow runs with implicit token scopes.
