@@ -335,16 +335,6 @@
 					"default": true,
 					"description": "Auto-detect JSX/TSX inside template script blocks for React support. Language stays HTML; detection only guides hover/completion helpers."
 				},
-				"v.templates.enableEmmet": {
-					"type": "boolean",
-					"default": true,
-					"description": "Recommend Emmet for template files. Writes emmet.includeLanguages for html only, never overrides your setting."
-				},
-				"v.templates.enableTailwind": {
-					"type": "boolean",
-					"default": true,
-					"description": "Recommend Tailwind CSS IntelliSense for template files via tailwindCSS.includeLanguages."
-				},
 				"vls.command": {
 					"type": "string",
 					"default": "",
