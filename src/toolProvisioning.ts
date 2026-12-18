@@ -1,4 +1,4 @@
-import type { ToolName } from "./toolInstallation"
+import type { ToolName } from "./toolIdentity"
 import { compareVersions } from "./toolVersions"
 
 export interface InstalledTool {
