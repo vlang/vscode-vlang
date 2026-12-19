@@ -42,6 +42,55 @@ export function parseToolCatalog(stdout: string): McpToolCatalog | undefined {
 	return { tools, writers }
 }
 
+/** A probe answer that may not have arrived yet. */
+export interface BoundedAnswer<T> {
+	/** The answer, when it arrived within the deadline. */
+	value?: T
+	/** The deadline passed while the probe was still running. */
+	waiting: boolean
+}
+
+/** Wait at most `timeoutMs` for `answer`.
+ *
+ * A compiler that has never built its MCP tool spends minutes compiling it on
+ * the first `v mcp tools`, far longer than the editor should block. The wait is
+ * therefore bounded but the work is not cancelled: when the answer arrives
+ * after the deadline, `onLateAnswer` is called with it, so the caller can ask
+ * again and get the now-cached answer instead of restarting the build.
+ */
+export async function answerWithin<T>(
+	answer: Promise<T | undefined>,
+	timeoutMs: number,
+	onLateAnswer: (value: T) => void,
+): Promise<BoundedAnswer<T>> {
+	let settled = false
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const tracked = answer.then((value) => {
+		settled = true
+		return value
+	})
+	const deadline = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), timeoutMs)
+	})
+	const value = await Promise.race([tracked, deadline])
+	if (timer !== undefined) {
+		clearTimeout(timer)
+	}
+	if (value !== undefined) {
+		return { value, waiting: false }
+	}
+	if (settled) {
+		// The probe answered `undefined`: a final no, not a slow yes.
+		return { waiting: false }
+	}
+	void tracked.then((late) => {
+		if (late !== undefined) {
+			onLateAnswer(late)
+		}
+	})
+	return { waiting: true }
+}
+
 /** What identifies the binary a probe answer came from.
  *
  * The catalog cache is keyed by executable path, so a compiler replaced in
@@ -66,6 +115,29 @@ export function executableIdentity(executable: string): ExecutableIdentity | und
 	} catch {
 		return undefined
 	}
+}
+
+/** Whether two identities name the same executable bytes. */
+export function sameExecutableIdentity(
+	current: ExecutableIdentity | undefined,
+	cached: ExecutableIdentity | undefined,
+): boolean {
+	return current?.mtimeMs === cached?.mtimeMs && current?.size === cached?.size
+}
+
+/** Whether a finished probe still describes the executable at its path.
+ *
+ * A cold probe can run for minutes while the compiler is rebuilt or replaced
+ * in place. Its answer then belongs to the binary that started it, so it must
+ * not be cached as the answer of the one now at the path.
+ */
+export function probeIdentityHeld(
+	started: ExecutableIdentity | undefined,
+	settled: ExecutableIdentity | undefined,
+): boolean {
+	return (
+		started !== undefined && settled !== undefined && sameExecutableIdentity(started, settled)
+	)
 }
 
 export interface McpServerOptions {
