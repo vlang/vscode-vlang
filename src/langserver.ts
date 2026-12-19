@@ -17,7 +17,7 @@ import type { ToolName } from "./toolInstallation"
 import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
 import { handleVlsNavigationCommand } from "./vlsNavigation"
-import { newVlsSettingsOverrides } from "./vlsSettings"
+import { mergeVlsSettings, newVlsSettingsOverrides } from "./vlsSettings"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
 	return migratedSetting(
@@ -60,10 +60,10 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 	// VLS also reads the native `vls` section through workspace/configuration.
 	// Include it in our snapshot so a later didChangeConfiguration cannot clear
 	// values the user set there; the extension's own `v.vls` keys win.
-	const features = {
-		...newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls", folder)),
-		...newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls", folder)),
-	}
+	const features = mergeVlsSettings(
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls", folder)),
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls", folder)),
+	)
 	const inlayHints = {
 		enabled: featureEnabled("inlayHints.enabled"),
 		variableTypes: migratedSetting(

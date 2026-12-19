@@ -76,17 +76,25 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
-          # Allow reruns of the exact same tag (idempotent).
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; treating as rerun, skipping published-version check."
+          # Allow reruns of the exact same tag (idempotent). A release that
+          # merely exists is not proof of a publish - a maintainer can create
+          # it by hand before the first build reaches this step - so require
+          # the VSIX that the earlier attempt attached to it.
+          assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(" ")' 2>/dev/null || echo "")"
+          if printf '%s' "$assets" | grep -q '\.vsix'; then
+            echo "Release $GITHUB_REF_NAME already carries a VSIX; treating as rerun, skipping published-version check."
             exit 0
           fi
           # Detect a repeated RC that reuses an already-published numeric version:
           # rc.2 with the same package.json as rc.1 would otherwise pass with
-          # --skip-duplicate and silently leave the gallery unchanged.
-          published="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}}") || echo "")"
-          if [ "$published" = "$pkg" ]; then
-            echo "Version $pkg is already published to Open VSX; bump package.json for this prerelease (a distinct numeric version is required per RC)."
+          # --skip-duplicate and silently leave the gallery unchanged. Both
+          # registries are checked: a partial publish can leave the version in
+          # only one of them.
+          openvsx="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" || echo "")"
+          marketplace="$(npx --no-install vsce show vlanguage.vscode-vlang --json 2>/dev/null | PKG="$pkg" node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const v=JSON.parse(d).versions||[];console.log(v.some(x=>x.version===process.env.PKG)?process.env.PKG:'')}catch{console.log('')}})" || echo "")"
+          if [ "$openvsx" = "$pkg" ] || [ "$marketplace" = "$pkg" ]; then
+            where="$([ "$openvsx" = "$pkg" ] && echo 'Open VSX' || echo 'Marketplace')"
+            echo "Version $pkg is already published to $where; bump package.json for this prerelease (a distinct numeric version is required per RC)."
             exit 1
           fi
         env:
@@ -154,7 +162,7 @@ jobs:
           node-version: "24"
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Download VSIX artifact
         uses: actions/download-artifact@v4
         with:

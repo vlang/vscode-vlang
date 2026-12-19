@@ -1,6 +1,6 @@
 import * as assert from "assert"
 import { describe, it } from "node:test"
-import { newVlsSettingsOverrides } from "../vlsSettings"
+import { mergeVlsSettings, newVlsSettingsOverrides } from "../vlsSettings"
 import { resetVscode, setSetting } from "./fixtures/vscode"
 import * as vscode from "vscode"
 
@@ -46,5 +46,35 @@ describe("VLS feature settings", () => {
 		setSetting("v.vls.ownership", true, "workspaceFolder")
 
 		assert.deepStrictEqual(newVlsSettingsOverrides(config()), { ownership: true })
+	})
+
+	it("keeps explicitly configured fields from lower scopes of a group", () => {
+		// A workspace value must not drop the fields the user set globally.
+		const inspector = {
+			inspect<T>(key: string) {
+				if (key !== "codeLens") return undefined
+				return {
+					globalValue: { run: false } as T,
+					workspaceValue: { tests: false } as T,
+				}
+			},
+		}
+
+		assert.deepStrictEqual(newVlsSettingsOverrides(inspector), {
+			codeLens: { run: false, tests: false },
+		})
+	})
+
+	it("merges the native vls section and v.vls group by group", () => {
+		assert.deepStrictEqual(
+			mergeVlsSettings(
+				{ presentation: { referenceLenses: false }, ownership: false },
+				{ presentation: { structFieldLensThreshold: 3 } },
+			),
+			{
+				presentation: { referenceLenses: false, structFieldLensThreshold: 3 },
+				ownership: false,
+			},
+		)
 	})
 })
