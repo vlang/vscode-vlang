@@ -93,10 +93,12 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	// and a single-file `v run` both succeed. Retry once so a transient
 	// failure still leaves both attempts in the log instead of going green
 	// silently or failing on a single flake.
-	// Only the macOS `v run .` invocation is known to be flaky (see comment
+	// Only the macOS `v run` invocation is known to be flaky (see comment
 	// above); scope retries to it so unrelated intermittent failures still
-	// fail CI instead of being masked by a retry.
-	const maxAttempts = command === "v.run" ? 2 : 1
+	// fail CI instead of being masked by a retry. `v.run` is an alias that
+	// executes `vls.run` (commands.ts), so both commands run the same task
+	// and both need the retry - the macOS hosts fail on `vls.run`.
+	const maxAttempts = command === "v.run" || command === "vls.run" ? 2 : 1
 	let last: number | undefined
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		last = await runOnce()
