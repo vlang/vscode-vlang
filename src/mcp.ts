@@ -171,9 +171,19 @@ export function registerMcpServers(context: ExtensionContext): void {
 		vscode.lm.registerMcpServerDefinitionProvider(PROVIDER_ID, {
 			onDidChangeMcpServerDefinitions: changed.event,
 			provideMcpServerDefinitions: async () => {
+				const servers = foldersToServe()
+				// Probe every folder at once: folders usually share one compiler, and
+				// waiting for each in turn multiplies the editor's bound by the folder
+				// count. The cached promise makes concurrent probes share one build.
+				const probes = await Promise.all(
+					servers.map(async (server) => ({
+						server,
+						probe: await catalogFor(server.vCommand, () => changed.fire()),
+					})),
+				)
 				const definitions = []
-				for (const { folder, vCommand, root, readOnly } of foldersToServe()) {
-					const probe = await catalogFor(vCommand, () => changed.fire())
+				for (const { server, probe } of probes) {
+					const { folder, vCommand, root, readOnly } = server
 					if (!probe.value) {
 						// A slow compiler is not an old one: the build is still running
 						// and the change event above asks again once it has answered.
