@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import * as vscode from "vscode"
@@ -55,6 +56,27 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 	assert.equal(currentVlsSettings(serverEvents())?.pid, pid)
 }
 
+async function waitForTerminalsToClose(terminals: readonly vscode.Terminal[]): Promise<void> {
+	if (terminals.length === 0) return
+	const pending = new Set(terminals)
+	await new Promise<void>((resolve) => {
+		let listener: vscode.Disposable
+		const timer = setTimeout(() => {
+			listener.dispose()
+			resolve()
+		}, 5000)
+		listener = vscode.window.onDidCloseTerminal((terminal) => {
+			pending.delete(terminal)
+			if (pending.size === 0) {
+				clearTimeout(timer)
+				listener.dispose()
+				resolve()
+			}
+		})
+		for (const terminal of terminals) terminal.dispose()
+	})
+}
+
 async function runTaskOnce(command: string, args: unknown[]): Promise<number | undefined> {
 	// Previous V tasks must have fully ended before starting a new one.
 	// Otherwise a stale onDidEndTaskProcess from the previous task can be
@@ -73,6 +95,11 @@ async function runTaskOnce(command: string, args: unknown[]): Promise<number | u
 	// previous terminal on macOS. A brief settle avoids attributing the tail of
 	// that teardown to the next task.
 	await new Promise((resolve) => setTimeout(resolve, 1000))
+	// macOS keeps a finished task's pty alive; the next execution reuses the
+	// terminal and fails with "Could not find pty N on pty host" (or a bare
+	// exit 1 when the pty dies mid-launch). Closing finished terminals first
+	// gives every attempt - the retry included - a fresh pty.
+	await waitForTerminalsToClose(vscode.window.terminals)
 	let target: vscode.TaskExecution | undefined
 	let startListener: vscode.Disposable | undefined
 	let endListener: vscode.Disposable | undefined
@@ -93,7 +120,21 @@ async function runTaskOnce(command: string, args: unknown[]): Promise<number | u
 	try {
 		await vscode.commands.executeCommand(command, ...args)
 		const code = await done
-		if (code !== 0) console.log(`Task ${command} failed with exit code ${code}`)
+		if (code !== 0) {
+			console.log(`Task ${command} failed with exit code ${code}`)
+			// Run the same process outside the task terminal so a V-side failure
+			// shows its own output instead of just the terminal's exit code.
+			const execution = target?.task.execution
+			if (execution instanceof vscode.ProcessExecution) {
+				const direct = spawnSync(execution.process, execution.args, {
+					cwd: process.env.TEST_WORKSPACE,
+					encoding: "utf8",
+				})
+				console.log(
+					`Direct ${execution.process} ${execution.args.join(" ")}: exit=${direct.status} stdout=${direct.stdout} stderr=${direct.stderr} error=${direct.error?.message ?? ""}`,
+				)
+			}
+		}
 		return code
 	} finally {
 		startListener?.dispose()
