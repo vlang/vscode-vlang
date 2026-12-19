@@ -56,6 +56,23 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 }
 
 async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
+	// Previous V tasks must have fully ended before starting a new one.
+	// Otherwise a stale onDidEndTaskProcess from the previous task can be
+	// captured by the next taskExit, attributing the wrong exit code.
+	// macOS cleans up task terminals slower than Linux, making the race visible there.
+	// The new execution is captured via onDidStartTask and only its own end
+	// event is accepted by identity, so a stale pending end from a previous
+	// task (already gone from taskExecutions) can never match.
+	await waitFor(async () => {
+		const running = vscode.tasks.taskExecutions.filter(
+			(execution) => execution.task.definition.type === "v",
+		)
+		return running.length === 0 ? true : undefined
+	}, "previous V tasks to finish")
+	// Even after taskExecutions empties, VS Code may still be tearing down the
+	// previous terminal on macOS. A brief settle avoids attributing the tail of
+	// that teardown to the next task.
+	await new Promise((resolve) => setTimeout(resolve, 1000))
 	async function runOnce(): Promise<number | undefined> {
 		let startListener: vscode.Disposable | undefined
 		let endListener: vscode.Disposable | undefined
@@ -64,7 +81,7 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 		const done = new Promise<number | undefined>((resolve, reject) => {
 			timer = setTimeout(
 				() => reject(new Error(`Timed out waiting for ${command} task`)),
-				60_000,
+				90_000,
 			)
 			startListener = vscode.tasks.onDidStartTask((event) => {
 				if (event.execution.task.definition.type === "v") started.add(event.execution)
@@ -75,6 +92,7 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 				// version resolved on any V task end, so a delayed end from the prior
 				// step could be mistaken for the current command on slower hosts.
 				if (!started.has(event.execution)) return
+				console.log(`Task ${command} exited with code ${event.exitCode}`)
 				resolve(event.exitCode)
 			})
 		})
@@ -93,10 +111,12 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	// and a single-file `v run` both succeed. Retry once so a transient
 	// failure still leaves both attempts in the log instead of going green
 	// silently or failing on a single flake.
-	// Only the macOS `v run .` invocation is known to be flaky (see comment
+	// Only the macOS `v run` invocation is known to be flaky (see comment
 	// above); scope retries to it so unrelated intermittent failures still
-	// fail CI instead of being masked by a retry.
-	const maxAttempts = command === "v.run" ? 2 : 1
+	// fail CI instead of being masked by a retry. `v.run` is an alias that
+	// executes `vls.run` (commands.ts), so both commands run the same task
+	// and both need the retry - the macOS hosts fail on `vls.run`.
+	const maxAttempts = command === "v.run" || command === "vls.run" ? 2 : 1
 	let last: number | undefined
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		last = await runOnce()

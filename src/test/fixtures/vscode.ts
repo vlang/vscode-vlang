@@ -191,6 +191,13 @@ export const Range = class {
 	) {}
 }
 
+export const Position = class {
+	constructor(
+		readonly line: number,
+		readonly character: number,
+	) {}
+}
+
 export const StatusBarAlignment = { Left: 1, Right: 2 }
 
 export const window = {
