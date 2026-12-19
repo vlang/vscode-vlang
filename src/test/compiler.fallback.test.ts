@@ -5,6 +5,7 @@ import {
 	isVlsEngineEnabled,
 	shouldPublishCompilerDiagnostics,
 	vlsEngineAction,
+	vlsDiagnosticsAllowed,
 } from "../enginePolicy"
 import type { SettingChange } from "../serverRestart"
 import { applyProfileFlags, resolveProfile } from "../profiles"
@@ -64,6 +65,13 @@ describe("engine runtime switching", () => {
 		assert.equal(shouldPublishCompilerDiagnostics({ ...state, vlsRunning: false }), true)
 		assert.equal(shouldPublishCompilerDiagnostics({ ...state, overridden: true }), true)
 	})
+	it("a compiler diagnostics owner silences the VLS collection", () => {
+		assert.equal(vlsDiagnosticsAllowed("compiler", true), false)
+		assert.equal(vlsDiagnosticsAllowed("vls", true), true)
+		assert.equal(vlsDiagnosticsAllowed("auto", true), true)
+		assert.equal(vlsDiagnosticsAllowed("auto", false), false)
+	})
+
 	it("explicit diagnostics engine wins over v.engine", () => {
 		assert.equal(
 			shouldPublishCompilerDiagnostics({

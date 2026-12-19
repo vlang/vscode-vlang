@@ -15,4 +15,20 @@ describe("v.mod validation", () => {
 		const r = validateVMod("name: foo\nversion: 1.2.3\n")
 		assert.equal(r.length, 0)
 	})
+	it("accepts the compiler's manifest fields", () => {
+		const r = validateVMod(
+			[
+				"name: demo",
+				"base_url: 'https://example.com'",
+				"repo_url: 'https://github.com/x/demo'",
+				"repo_branch: 'main'",
+				"backend: c",
+				"require_vprod: false",
+				"value_semantics: true",
+				"catalog: {}",
+				"workspaces: []",
+			].join("\n"),
+		)
+		assert.deepEqual(r, [])
+	})
 })

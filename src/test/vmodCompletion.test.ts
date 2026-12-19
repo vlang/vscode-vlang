@@ -82,4 +82,32 @@ describe("v.mod dependency completion", () => {
 			fs.rmSync(dir, { recursive: true, force: true })
 		}
 	})
+
+	it("replaces the existing quoted dependency instead of adding quotes", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmodules-"))
+		try {
+			fs.mkdirSync(path.join(dir, "vab"))
+			fs.writeFileSync(path.join(dir, "vab", "vab.v"), "module vab")
+			const prev = process.env.VMODULES
+			process.env.VMODULES = dir
+			try {
+				const lines = ["Module {", "\tdependencies: ['vab',", "}"]
+				const items = new VModCompletionProvider().provideCompletionItems(
+					fakeDoc(lines) as never,
+					pos(1, 20),
+				)
+				const item = items.find((i) => String(i.label).includes("vab"))
+				assert.ok(item)
+				assert.strictEqual(item.insertText, "vab")
+				const range = item.range as import("vscode").Range
+				assert.strictEqual(range.start.character, 17)
+				assert.strictEqual(range.end.character, 20)
+			} finally {
+				if (prev === undefined) delete process.env.VMODULES
+				else process.env.VMODULES = prev
+			}
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true })
+		}
+	})
 })

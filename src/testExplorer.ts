@@ -15,6 +15,7 @@ import {
 import { runTestProcess } from "./testProcess"
 import { coverageArgsForRun } from "./coverageProfile"
 import { vCommandForProgram } from "./vExecutable"
+import { applyProfileFlags } from "./profiles"
 
 /** How long to wait for a `v test` run before giving it up. */
 const runTimeoutMs = 120_000
@@ -312,7 +313,14 @@ export class VTestExplorer implements vscode.Disposable {
 		cwd: string | undefined,
 		token: vscode.CancellationToken,
 	): Promise<boolean> {
-		const result = await runTestProcess(vCommand, args, cwd, runTimeoutMs, token)
+		// All test modes must compile the same program as task-based runs:
+		// apply the resource-scoped build profile in this shared path.
+		const profiledArgs = applyProfileFlags(
+			args,
+			undefined,
+			cwd ? vscode.Uri.file(cwd) : undefined,
+		)
+		const result = await runTestProcess(vCommand, profiledArgs, cwd, runTimeoutMs, token)
 		if (result.cancelled || token.isCancellationRequested) {
 			for (const item of items) {
 				run.skipped(item)
@@ -487,6 +495,7 @@ export class VTestExplorer implements vscode.Disposable {
 		token: vscode.CancellationToken,
 	): { done: Promise<void>; dispose(): void } {
 		let targetId: string | undefined
+		let targetSession: vscode.DebugSession | undefined
 		let terminated = false
 		let settled = false
 		let resolveDone: () => void = () => {}
@@ -496,20 +505,30 @@ export class VTestExplorer implements vscode.Disposable {
 			settled = true
 			resolveDone()
 		}
+		const stopMatchingSession = () => {
+			// stopDebugging() with no argument stops the *active* session, which
+			// can belong to unrelated debugging. Only stop the session this wait
+			// actually matched; before it starts there is nothing safe to stop.
+			if (targetSession) void vscode.debug.stopDebugging(targetSession)
+		}
 		const start = vscode.debug.onDidStartDebugSession((session) => {
 			if (targetId !== undefined || session.name !== name) return
 			targetId = session.id
+			targetSession = session
 			if (terminated) settle()
 		})
 		const terminate = vscode.debug.onDidTerminateDebugSession((session) => {
-			if (targetId === undefined && session.name === name) targetId = session.id
+			if (targetId === undefined && session.name === name) {
+				targetId = session.id
+				targetSession = session
+			}
 			if (session.id === targetId) {
 				terminated = true
 				settle()
 			}
 		})
 		const cancel = token.onCancellationRequested(() => {
-			void vscode.debug.stopDebugging()
+			stopMatchingSession()
 			settle()
 		})
 		const dispose = () => {
@@ -518,7 +537,7 @@ export class VTestExplorer implements vscode.Disposable {
 			cancel.dispose()
 		}
 		if (token.isCancellationRequested) {
-			void vscode.debug.stopDebugging()
+			stopMatchingSession()
 			settle()
 		}
 		return { done, dispose }

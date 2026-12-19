@@ -3,6 +3,13 @@ import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
+import type * as vscode from "vscode"
+import {
+	cInteropDiagnostics,
+	CIncludeDefinitionProvider,
+	resolveIncludePath,
+} from "../cInteropProvider"
+import { Position, Uri } from "./fixtures/vscode"
 import {
 	c2vExecutable,
 	c2vNotInstalledMessage,
@@ -75,6 +82,54 @@ describe("V and C interop", () => {
 			}
 		} finally {
 			fs.rmSync(temporaryRoot, { recursive: true, force: true })
+		}
+	})
+})
+
+describe("C interop compiler expression paths", () => {
+	it("resolves @VMODROOT against the module root for diagnostics and navigation", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-vlang-vmodroot-"))
+		try {
+			fs.writeFileSync(path.join(root, "v.mod"), "name: 'demo'")
+			fs.mkdirSync(path.join(root, "include"))
+			fs.writeFileSync(path.join(root, "include", "sokol.h"), "// header")
+			const file = path.join(root, "src", "main.v")
+			const line = '#include "@VMODROOT/include/sokol.h"'
+			const uri = Uri.file(file)
+			const doc = {
+				uri,
+				languageId: "v",
+				getText: () => line,
+				lineAt: () => ({ text: line }),
+			} as unknown as vscode.TextDocument
+			assert.deepStrictEqual(
+				resolveIncludePath(uri as unknown as vscode.Uri, "@VMODROOT/include/sokol.h"),
+				path.join(root, "include", "sokol.h"),
+			)
+			assert.deepStrictEqual(cInteropDiagnostics(doc), [])
+			const location = new CIncludeDefinitionProvider().provideDefinition(
+				doc,
+				new Position(0, line.indexOf("sokol.h")) as unknown as vscode.Position,
+			)
+			assert.strictEqual(location?.uri.fsPath, path.join(root, "include", "sokol.h"))
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("does not warn about unresolved compiler expressions", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-vlang-expr-"))
+		try {
+			const file = path.join(root, "main.v")
+			const line = '#include "@VROOT/some/generated.h"'
+			const doc = {
+				uri: Uri.file(file),
+				languageId: "v",
+				getText: () => line,
+			} as unknown as vscode.TextDocument
+			assert.deepStrictEqual(cInteropDiagnostics(doc), [])
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true })
 		}
 	})
 })

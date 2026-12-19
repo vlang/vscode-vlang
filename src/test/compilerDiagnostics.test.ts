@@ -3,7 +3,15 @@ import { describe, it } from "node:test"
 import type * as vscode from "vscode"
 import { CompilerDiagnosticsController } from "../compilerDiagnostics"
 import type { CompilerWorker } from "../compiler/worker"
-import { Diagnostic, Range, resetVscode, state, Uri, workspaceEvents } from "./fixtures/vscode"
+import {
+	Diagnostic,
+	Range,
+	resetVscode,
+	state,
+	Uri,
+	workspace,
+	workspaceEvents,
+} from "./fixtures/vscode"
 
 function uri(file: string): vscode.Uri {
 	return Uri.file(file) as unknown as vscode.Uri
@@ -130,6 +138,52 @@ describe("compiler diagnostics scheduling", () => {
 		workspaceEvents.change.fire({ document: main })
 		await sleep(350)
 		assert.deepEqual(checked, [main.uri.toString()])
+		controller.dispose()
+	})
+
+	it("cancels a debounced check when its document closes first", async () => {
+		resetVscode()
+		const checked: string[] = []
+		const controller = new CompilerDiagnosticsController(
+			workerStub(async (target) => {
+				checked.push(target.toString())
+				return []
+			}),
+			() => true,
+		)
+		controller.activate(context())
+		const main = { uri: uri("/w/main.v"), languageId: "v" }
+		workspaceEvents.change.fire({ document: main })
+		workspaceEvents.close.fire(main)
+		await sleep(350)
+		assert.deepEqual(checked, [])
+		controller.dispose()
+	})
+
+	it("rechecks on an engine takeover and clears when VLS owns diagnostics", async () => {
+		resetVscode()
+		let compilerOwns = false
+		const checked: string[] = []
+		const controller = new CompilerDiagnosticsController(
+			workerStub(async (target) => {
+				checked.push(target.toString())
+				return [diagnostic("fallback")]
+			}),
+			() => compilerOwns,
+		)
+		controller.activate(context())
+		const main = { uri: uri("/w/main.v"), languageId: "v", version: 1, getText: () => "" }
+		;(workspace.textDocuments as unknown as (typeof main)[]).push(main)
+		collection().set(main.uri.toString(), [diagnostic("stale")])
+
+		compilerOwns = true
+		controller.onEngineStateChanged()
+		await sleep(10)
+		assert.deepEqual(checked, [main.uri.toString()])
+
+		compilerOwns = false
+		controller.onEngineStateChanged()
+		assert.equal(collection().get(main.uri.toString()), undefined)
 		controller.dispose()
 	})
 

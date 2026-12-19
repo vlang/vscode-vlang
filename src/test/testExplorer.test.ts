@@ -2,7 +2,7 @@ import * as assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type * as vscode from "vscode"
 import { uniqueDebugSessionName, VTestExplorer } from "../testExplorer"
-import { debugEvents, resetVscode } from "./fixtures/vscode"
+import { debugEvents, resetVscode, state } from "./fixtures/vscode"
 
 function delay(ms: number): Promise<boolean> {
 	return new Promise((resolve) => setTimeout(() => resolve(false), ms))
@@ -96,6 +96,30 @@ describe("test explorer debug session wait", () => {
 		const waiting = waitFor(explorer, sessionName, token)
 		cancel()
 		assert.equal(await Promise.race([waiting.done.then(() => true), delay(200)]), true)
+		waiting.dispose()
+		explorer.dispose()
+	})
+
+	it("stops only the matching session on cancellation", async () => {
+		resetVscode()
+		const explorer = new VTestExplorer()
+		const { token, cancel } = cancellationToken()
+		const waiting = waitFor(explorer, sessionName, token)
+		debugEvents.start.fire(resolvedSession)
+		cancel()
+		assert.deepEqual(state.stoppedSessions, [resolvedSession])
+		waiting.dispose()
+		explorer.dispose()
+	})
+
+	it("does not stop unrelated debugging when cancelled before its session starts", async () => {
+		resetVscode()
+		const explorer = new VTestExplorer()
+		const { token, cancel } = cancellationToken()
+		const waiting = waitFor(explorer, sessionName, token)
+		debugEvents.start.fire({ ...resolvedSession, id: "other", name: "Debug other.v #2" })
+		cancel()
+		assert.deepEqual(state.stoppedSessions, [])
 		waiting.dispose()
 		explorer.dispose()
 	})

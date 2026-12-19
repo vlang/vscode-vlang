@@ -1,13 +1,24 @@
 import * as vscode from "vscode"
 
+// Fields v's `vmod.Manifest` accepts in a v.mod file. Keeping this in sync
+// avoids warning on ordinary manifests (repo_url, base_url, ...). "repo" is
+// kept as a legacy alias for manifests written before repo_url existed.
 const VALID_FIELDS = new Set([
 	"name",
+	"base_url",
 	"description",
 	"version",
 	"license",
-	"dependencies",
+	"repo_url",
+	"repo_branch",
 	"repo",
 	"author",
+	"backend",
+	"require_vprod",
+	"value_semantics",
+	"catalog",
+	"workspaces",
+	"dependencies",
 ])
 
 export function validateVMod(content: string): { line: number; message: string }[] {

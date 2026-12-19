@@ -13,6 +13,7 @@ import {
 	gdbSetupCommandToCli,
 	isCommandReference,
 	isUnresolvedCommandReference,
+	isUnresolvedVariableReference,
 	shouldSkipProcessPicker,
 	lldbDapFields,
 	lldbRemoteAttachFields,
@@ -402,13 +403,14 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			const coreFile = (vConfiguration.coreFile ?? "").trim() || undefined
 			const target = (vConfiguration.miDebuggerServerAddress ?? "").trim() || undefined
 			let processId = String(vConfiguration.processId ?? "").trim() || undefined
-			// A `${command:...}` PID is not a PID yet: VS Code substitutes
-			// command variables between this hook and the next one, so both
-			// the conversion and the validation of the value are deferred to
-			// resolveDebugConfigurationWithSubstitutedVariables. This covers
-			// the documented picker and a custom command alike.
+			// A `${...}` PID is not a PID yet: VS Code substitutes input,
+			// environment and command variables between this hook and the next
+			// one, so conversion and validation of the value are deferred to
+			// resolveDebugConfigurationWithSubstitutedVariables. Deferring only
+			// command references would reject `${input:pid}` / `${env:PID}`
+			// here, before VS Code has had a chance to expand them.
 			const pendingProcessId =
-				processId && isUnresolvedCommandReference(processId) ? processId : undefined
+				processId && isUnresolvedVariableReference(processId) ? processId : undefined
 			if (processId && shouldSkipProcessPicker({ processId, coreFile, target })) {
 				processId = undefined
 			} else if (!processId && !coreFile && !target) {

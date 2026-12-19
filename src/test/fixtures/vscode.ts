@@ -88,6 +88,8 @@ export const state = {
 	prompts: 0,
 	quickPicks: 0,
 	updates: [] as string[],
+	/** Sessions passed to stopDebugging(); null means an unscoped stop. */
+	stoppedSessions: [] as unknown[],
 	extensions: new Map<string, unknown>(),
 }
 
@@ -121,6 +123,7 @@ export function resetVscode(): void {
 	state.prompts = 0
 	state.quickPicks = 0
 	state.updates.length = 0
+	state.stoppedSessions.length = 0
 	for (const events of Object.values(workspaceEvents)) events.listeners.length = 0
 	for (const events of Object.values(debugEvents)) events.listeners.length = 0
 	workspace.textDocuments.length = 0
@@ -357,7 +360,9 @@ export const debug = {
 	async startDebugging() {
 		return true
 	},
-	async stopDebugging(): Promise<void> {},
+	async stopDebugging(session?: DebugSessionLike): Promise<void> {
+		state.stoppedSessions.push(session ?? null)
+	},
 }
 
 export const tests = {

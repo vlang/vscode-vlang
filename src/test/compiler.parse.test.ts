@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict"
 import { beforeEach, describe, it } from "node:test"
 import { parseJsonErrors, toVscodeDiagnostic, normalizeMessage } from "../compiler/parse"
-import { resetVscode } from "./fixtures/vscode"
+import { DiagnosticSeverity, resetVscode } from "./fixtures/vscode"
 
 describe("compiler parse", () => {
 	beforeEach(() => resetVscode())
@@ -19,6 +19,22 @@ describe("compiler parse", () => {
 		const r = parseJsonErrors(out, "C:/tmp")
 		assert.equal(r.length, 0)
 	})
+	it("treats V's notice severity as informational, not an error", () => {
+		const { diagnostic } = toVscodeDiagnostic(
+			{
+				file: "main.v",
+				line: 1,
+				col: 1,
+				end_line: 1,
+				end_col: 2,
+				severity: "notice",
+				message: "all good",
+			},
+			"C:/tmp",
+		)
+		assert.equal(diagnostic.severity, DiagnosticSeverity.Information)
+	})
+
 	it("normalizes messages", () => {
 		assert.equal(normalizeMessage("a  B\nc"), "a b c")
 	})

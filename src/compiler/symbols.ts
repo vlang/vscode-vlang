@@ -73,6 +73,21 @@ export function findWordOccurrences(text: string, word: string): WordOccurrence[
 			continue
 		}
 		if (frame.kind === "string") {
+			// V's `$value` shorthand interpolates an identifier directly,
+			// without braces. It is code, not string content: renaming the
+			// declaration must rename it too, or the string stops compiling.
+			if (ch === "$" && !frame.raw && text.startsWith(word, i + 1)) {
+				const after = text[i + 1 + word.length]
+				if (isIdentifierChar(text[i + 1]) && !isIdentifierChar(after)) {
+					out.push({
+						line,
+						character: character + 1,
+						context: "interpolation",
+						memberAccess: false,
+						named: false,
+					})
+				}
+			}
 			if (ch === "\\" && !frame.raw) {
 				advance(2)
 				continue
@@ -173,8 +188,14 @@ export function isDeclarationOccurrence(
 	// starts with a comma, which the single-name checks above miss.
 	if (/^\s*,(?:\s*[A-Za-z_]\w*\s*,?)*\s*(?::=|\bin\b)/.test(suffix)) return true
 	if (/\bfor\s+(?:[A-Za-z_]\w*\s*,\s*)?$/.test(prefix) && /^\s+in\b/.test(suffix)) return true
-	// A parameter in a single-line function signature.
-	if (/\bfn\b[^(]*\([^)]*$/.test(prefix) && /^\s*(?:[A-Za-z_][\w.\[\]&?!]*|[,)])/.test(suffix)) {
+	// A parameter in a single-line function or method signature. A method has
+	// two parenthesized groups (receiver, then parameters); stopping at the
+	// receiver's `)` used to miss `fn (f Foo) beta(value int)`, letting a
+	// rename treat its parameter as a reference to a local with that name.
+	const inParameters =
+		/\bfn\b[^(]*\([^)]*$/.test(prefix) ||
+		/\bfn\b[^(]*\([^)]*\)\s*[A-Za-z_]\w*\s*\([^)]*$/.test(prefix)
+	if (inParameters && /^\s*(?:[A-Za-z_][\w.\[\]&?!]*|[,)])/.test(suffix)) {
 		return true
 	}
 	// A binding-shaped line at the start of a line: `word Type`, `mut word Type`.

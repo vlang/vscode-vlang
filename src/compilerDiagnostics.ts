@@ -46,6 +46,7 @@ export class CompilerDiagnosticsController {
 		)
 		context.subscriptions.push(
 			vscode.workspace.onDidCloseTextDocument((doc) => {
+				this.cancelTimer(doc.uri)
 				this.invalidate(doc.uri)
 				this.collection.delete(doc.uri)
 			}),
@@ -81,6 +82,28 @@ export class CompilerDiagnosticsController {
 		this.worker.dispose()
 	}
 
+	/** Drop a scheduled debounce check so a closed document cannot be
+	 * checked (and republished) by a timer that outlives the close. */
+	private cancelTimer(uri: vscode.Uri): void {
+		const key = uri.toString()
+		const timer = this.debounceTimers.get(key)
+		if (timer) clearTimeout(timer)
+		this.debounceTimers.delete(key)
+	}
+
+	/** Re-evaluate ownership after a VLS/health transition: start fallback
+	 * checks for open documents when the compiler takes over, or clear the
+	 * collection when VLS becomes the owner again. */
+	onEngineStateChanged(): void {
+		if (!this.shouldRun()) {
+			this.collection.clear()
+			return
+		}
+		for (const doc of vscode.workspace.textDocuments) {
+			if (isCheckableDocument(doc)) void this.checkNowAsync(doc.uri)
+		}
+	}
+
 	/** Start a new check generation for a document, making older ones stale. */
 	private invalidate(uri: vscode.Uri): number {
 		const key = uri.toString()
@@ -96,8 +119,7 @@ export class CompilerDiagnosticsController {
 		}
 		const uri = document.uri
 		const key = uri.toString()
-		const existing = this.debounceTimers.get(key)
-		if (existing) clearTimeout(existing)
+		this.cancelTimer(uri)
 		const timer = setTimeout(() => {
 			this.debounceTimers.delete(key)
 			void this.checkNowAsync(uri)

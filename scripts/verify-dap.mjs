@@ -247,7 +247,8 @@ function main() {
 		)
 		if (client.error || client.status !== 0) {
 			exitCode = typeof client.status === "number" && client.status !== 0 ? client.status : 1
-			return
+			// Do not return: the finally block still has to clean up, and the
+			// exit-code handling below is what makes a failed live check fail CI.
 		}
 	} catch (error) {
 		if (!(error instanceof VerifyFailure)) {

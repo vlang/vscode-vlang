@@ -1,8 +1,8 @@
 import * as vscode from "vscode"
 import * as cp from "child_process"
 import { promisify } from "util"
-import { resolvedCommand } from "./vCommand"
 import { processLaunchCommand } from "./processExecution"
+import { vCommandForProgram } from "./vExecutable"
 
 const execFileAsync = promisify(cp.execFile)
 
@@ -15,9 +15,13 @@ export interface ProfileEntry {
 export function parseShowTimings(output: string): ProfileEntry[] {
 	const out: ProfileEntry[] = []
 	for (const line of output.split(/\r?\n/)) {
-		const m = /(.+?):\s+([\d.]+)\s*ms/.exec(line)
-		if (m?.[1] && m?.[2]) {
-			out.push({ name: m[1].trim(), selfMs: Number(m[2]), totalMs: Number(m[2]) })
+		// `v -show-timings` prints whitespace-separated stages, e.g.
+		// `  parse .v    12.345 ms` or `  total   33.3 ms`. Older builds used
+		// `name: 12.3 ms`; the colon is simply part of the name here.
+		const m = /^\s*(.+?)\s+([\d.]+)\s*ms\b/.exec(line)
+		const ms = m?.[2] ? Number(m[2]) : Number.NaN
+		if (m?.[1] && Number.isFinite(ms)) {
+			out.push({ name: m[1].trim().replace(/:$/, ""), selfMs: ms, totalMs: ms })
 		}
 	}
 	return out.sort((a, b) => b.selfMs - a.selfMs).slice(0, 50)
@@ -41,13 +45,14 @@ export async function showProfileReport(): Promise<void> {
 		void vscode.window.showInformationMessage("Open a V file first.")
 		return
 	}
-	const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))?.uri.fsPath
-	const setting = vscode.workspace.getConfiguration("v").get<string>("executablePath", "v")
-	const cmd = resolvedCommand(setting, folder) ?? "v"
+	const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))
+	// Resolve through the shared resolver: a managed V outside PATH and legacy
+	// settings must work here just as they do for Run and Debug.
+	const cmd = vCommandForProgram(file, folder)
 	const launch = processLaunchCommand(cmd, ["-show-timings", file])
 	try {
 		const { stdout, stderr } = (await execFileAsync(launch.command, launch.args, {
-			cwd: folder,
+			cwd: folder?.uri.fsPath,
 			timeout: 120000,
 		})) as unknown as { stdout: string; stderr: string }
 		const entries = parseShowTimings(`${stdout}\n${stderr}`)

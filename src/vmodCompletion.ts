@@ -55,6 +55,31 @@ function looksLikeModule(dir: string): boolean {
 	return entries.some((f) => f.endsWith(".v") || f === "v.mod" || f === "src")
 }
 
+/** The content range of the quoted token under the cursor, if any.
+ *
+ * A completion inside `['ma|']` must replace the string contents, not just
+ * the word under the cursor: inserting a new quoted name would produce
+ * `['markdown']` with doubled quotes and break the manifest.
+ */
+function quotedContentRange(
+	document: vscode.TextDocument,
+	position: vscode.Position,
+): vscode.Range | undefined {
+	const line = document.lineAt(position.line).text
+	const before = line.slice(0, position.character)
+	const single = before.lastIndexOf("'")
+	const double = before.lastIndexOf('"')
+	const quote = single >= double ? "'" : '"'
+	const open = before.lastIndexOf(quote)
+	if (open < 0 || (open > 0 && line[open - 1] === "\\")) return undefined
+	const afterOpen = line.slice(open + 1)
+	const close = afterOpen.indexOf(quote)
+	const start = open + 1
+	const end = close >= 0 ? start + close : line.length
+	if (position.character < start || position.character > end) return undefined
+	return new vscode.Range(position.line, start, position.line, end)
+}
+
 /** Whether the cursor sits inside the `dependencies: [...]` list. */
 export function inDependenciesBlock(
 	document: vscode.TextDocument,
@@ -87,12 +112,14 @@ export class VModCompletionProvider implements vscode.CompletionItemProvider {
 		position: vscode.Position,
 	): vscode.CompletionItem[] {
 		if (inDependenciesBlock(document, position)) {
+			const quoted = quotedContentRange(document, position)
 			return listInstalledModuleNames().map((name) => {
 				const item = new vscode.CompletionItem(
 					`'${name}'`,
 					vscode.CompletionItemKind.Module,
 				)
-				item.insertText = `'${name}'`
+				item.insertText = quoted ? name : `'${name}'`
+				if (quoted) item.range = quoted
 				item.detail = "installed VPM module"
 				return item
 			})

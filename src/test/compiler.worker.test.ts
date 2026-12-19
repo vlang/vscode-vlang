@@ -286,6 +286,90 @@ describe("compiler worker mirror and cache", () => {
 		])
 	})
 
+	// A method parameter was missed because the declaration pattern stopped at
+	// the receiver's `)`, so renaming a local also rewrote an unrelated method.
+	it("declines rename when a method parameter shares the word", () => {
+		const file = path.join(root, "main.v")
+		const text = [
+			"struct Foo {}",
+			"fn alpha() {",
+			"    value := 1",
+			"    println(value)",
+			"}",
+			"fn (f Foo) beta(value int) {",
+			"    println(value)",
+			"}",
+		].join("\n")
+		fs.writeFileSync(file, text)
+		setOpenDocuments(openDocument(file, text))
+		const w = worker()
+		assert.equal(
+			w.rename(uri(file), new Position(2, 4) as unknown as vscode.Position, "renamed"),
+			null,
+		)
+	})
+
+	// Navigation caps its file list at 500; rename needs every file, or a
+	// second declaration past the cap is missed and unrelated code is edited.
+	it("declines rename when a second declaration is past the navigation cap", () => {
+		const main = path.join(root, "main.v")
+		const text = "fn alpha() {\n    value := 1\n    println(value)\n}\n"
+		fs.writeFileSync(main, text)
+		for (let i = 0; i < 600; i++) {
+			fs.writeFileSync(path.join(root, `filler${String(i).padStart(3, "0")}.v`), "//\n")
+		}
+		// Pick the last entry in the actual walk order, not an assumed name.
+		const names = fs
+			.readdirSync(root)
+			.filter((name) => name.endsWith(".v") && name !== "main.v")
+		const last = names[names.length - 1] as string
+		fs.writeFileSync(
+			path.join(root, last),
+			"fn alpha() {\n    value := 2\n    println(value)\n}\n",
+		)
+		setOpenDocuments(openDocument(main, text))
+		const w = worker()
+		assert.equal(
+			w.rename(uri(main), new Position(1, 4) as unknown as vscode.Position, "renamed"),
+			null,
+		)
+	})
+
+	it("renames V's $value shorthand interpolation", () => {
+		const file = path.join(root, "main.v")
+		const text = ["fn main() {", "    value := 1", "    println('hi $value')", "}"].join("\n")
+		fs.writeFileSync(file, text)
+		setOpenDocuments(openDocument(file, text))
+		const w = worker()
+		const edit = w.rename(
+			uri(file),
+			new Position(1, 4) as unknown as vscode.Position,
+			"renamed",
+		)
+		assert.deepEqual(editRanges(edit, file), [
+			[1, 4, 9],
+			[2, 17, 22],
+		])
+	})
+
+	it("declines rename started on a comment occurrence", () => {
+		const file = path.join(root, "main.v")
+		const text = [
+			"fn main() {",
+			"    value := 1",
+			"    // value",
+			"    println(value)",
+			"}",
+		].join("\n")
+		fs.writeFileSync(file, text)
+		setOpenDocuments(openDocument(file, text))
+		const w = worker()
+		assert.equal(
+			w.rename(uri(file), new Position(2, 7) as unknown as vscode.Position, "renamed"),
+			null,
+		)
+	})
+
 	it("declines rename when the word is also a member access", () => {
 		const file = path.join(root, "main.v")
 		const text = [

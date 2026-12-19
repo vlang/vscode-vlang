@@ -544,6 +544,16 @@ export function isUnresolvedCommandReference(value: string): boolean {
 	return /\$\{command:[^}]+\}/.test(value)
 }
 
+/** Whether a launch value still contains any unsubstituted `${...}` variable.
+ *
+ * `${command:...}` is substituted between the two resolve hooks, but so are
+ * `${input:...}` and `${env:...}`. All of them are unparseable as a PID at the
+ * first hook, so the attach provider defers every one to the substituted hook.
+ */
+export function isUnresolvedVariableReference(value: string): boolean {
+	return /\$\{[^}]+\}/.test(value)
+}
+
 /** Whether a `${command:...}` picker reference should be ignored for attach.
  *
  * The attach schema defaults `processId` to `${command:v.pickProcess}`, so a

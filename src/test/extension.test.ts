@@ -42,6 +42,7 @@ import {
 	isTerminalInterrupt,
 	processLaunchCommand,
 	processTreeKillCommand,
+	shellQuoteArgument,
 } from "../processExecution"
 
 const repositoryRoot = path.resolve(__dirname, "..", "..")
@@ -321,6 +322,12 @@ describe("VLS VS Code extension", () => {
 		const parsed = parseCoverageJsonReport("not json at all")
 		assert.deepStrictEqual(parsed.files, [])
 		assert.deepStrictEqual(uncoveredFunctionsFor(parsed, "/w/app/parser.v"), [])
+	})
+
+	it("keeps spaced executable paths in one terminal argument", () => {
+		assert.strictEqual(shellQuoteArgument("v"), "v")
+		assert.strictEqual(shellQuoteArgument("C:\\V Compiler\\v.exe"), '"C:\\V Compiler\\v.exe"')
+		assert.strictEqual(shellQuoteArgument('/opt/my "v"'), '"/opt/my ""v"""')
 	})
 
 	it("quotes Windows command wrapper arguments through the command interpreter", () => {

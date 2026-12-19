@@ -500,6 +500,13 @@ export function registerVTasks(context: vscode.ExtensionContext): VTaskManager {
 		vscode.commands.registerCommand("vls.vet", () => runPaletteTask("vet", manager)),
 		vscode.commands.registerCommand("vls.fmt", () => runPaletteTask("fmt", manager)),
 		vscode.commands.registerCommand("vls.coverage.clear", () => coverage.clear()),
+		// onDidEndTaskProcess fires before onDidEndTask. Clear the finished
+		// execution at the earlier event so a same-key task starting next
+		// cannot see it and call terminate() on a process that is already gone
+		// (macOS logs "Task to terminate not found" and fails the new task).
+		vscode.tasks.onDidEndTaskProcess((event) => {
+			manager.endExecution(event.execution)
+		}),
 		vscode.tasks.onDidEndTask((event) => {
 			manager.endExecution(event.execution)
 		}),

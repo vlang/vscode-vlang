@@ -29,6 +29,16 @@ function escapeWindowsArgument(value: string): string {
 	return quoted.replace(windowsCommandMetaCharacters, "^$1")
 }
 
+/** Quote one argument for a terminal command line (cmd, PowerShell or sh).
+ *
+ * Paths with spaces must stay one argument; embedded quotes are doubled so
+ * the common shells all keep them literal. Plain tokens pass through.
+ */
+export function shellQuoteArgument(value: string): string {
+	if (/^[A-Za-z0-9_./:=@,+~-]+$/.test(value)) return value
+	return `"${value.replace(/"/g, '""')}"`
+}
+
 export function processLaunchCommand(
 	command: string,
 	args: string[],

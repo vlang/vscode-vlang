@@ -34,6 +34,8 @@ import { registerSkillCommands } from "skills"
 import { registerTestExplorer } from "testExplorer"
 import { requiresServerRestart } from "./serverRestart"
 import { shouldPublishCompilerDiagnostics, vlsEngineAction } from "./enginePolicy"
+import { resolvedVCommand, vSetting } from "./vExecutable"
+import { shellQuoteArgument } from "./processExecution"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
@@ -51,6 +53,9 @@ import { ToolManager } from "./toolManager"
  */
 let vlsManager: VlsManager | undefined
 const vlsHealthMonitor = new VlsHealthMonitor()
+/** Set once the compiler diagnostics controller exists; VLS and health
+ * callbacks go through it so diagnostics follow engine ownership. */
+let onEngineStateChanged: (() => void) | undefined
 
 /** The API other extensions can use to resolve the V compiler.
  *
@@ -86,12 +91,26 @@ async function workspaceTouchesV(): Promise<boolean> {
 	return hits.length > 0
 }
 
+/** Keep the tree views' `when` clause in sync with workspace relevance.
+ *
+ * Registering a tree provider does not define a context key; without this the
+ * VEB Routes, TODOs and V Project views stay hidden even in a V workspace.
+ */
+export function setWorkspaceHasVFiles(relevant: boolean): void {
+	void vscode.commands.executeCommand("setContext", "workspaceHasVFiles", relevant)
+}
+
 /** Start the language server, reporting the failures its own recovery cannot. */
 async function startVls(taskManager: VTaskManager): Promise<boolean> {
-	const manager = new VlsManager(taskManager, (reason) => {
-		log(`VLS health: ${reason}`)
-		vlsHealthMonitor.recordCrash(new Error(reason))
-	})
+	const manager = new VlsManager(
+		taskManager,
+		(reason) => {
+			log(`VLS health: ${reason}`)
+			vlsHealthMonitor.recordCrash(new Error(reason))
+			onEngineStateChanged?.()
+		},
+		() => onEngineStateChanged?.(),
+	)
 	if (await manager.restart()) {
 		vlsManager = manager
 		vlsHealthMonitor.clearOverride()
@@ -180,6 +199,15 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	)
 	context.subscriptions.push(
 		vscode.languages.registerHoverProvider({ language: "v" }, new EmbedHoverProvider()),
+		// EmbedHoverProvider only handles $embed_file/$tmpl. Ordinary symbol
+		// hovers come from the compiler worker while VLS is unavailable.
+		vscode.languages.registerHoverProvider(
+			{ language: "v" },
+			{
+				provideHover: (doc, pos) =>
+					compilerActive() ? getCompilerWorker().hover(doc.uri, pos) : undefined,
+			},
+		),
 	)
 	context.subscriptions.push(
 		vscode.languages.registerCodeActionsProvider(
@@ -208,7 +236,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	// run lens, and the status bar for the resolved toolchain. Both are offered
 	// while VLS is off, because neither depends on it.
 	registerTestGutter(context, taskManager)
-	registerStatusBar(context)
 	registerSelectExecutable(context)
 	// Formatting with the configured compiler, which defers to VLS while the
 	// server is up and answers when it is not. The server check reads `vlsManager`
@@ -220,9 +247,14 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	// by the VLS start, tasks, and run commands below.
 	const toolManager = new ToolManager(context, async (update) => update())
 	context.subscriptions.push(toolManager)
+	// The health bar probes the toolchain at registration time, so register it
+	// only after managed tools are initialized; otherwise a managed V is
+	// reported as missing before it can be resolved.
+	registerStatusBar(context)
 	// The update check phones home, so it waits for a V window like the rest
 	// of the heavy startup below.
 	const vRelevant = await workspaceTouchesV()
+	setWorkspaceHasVFiles(vRelevant)
 	if (vRelevant) {
 		void toolManager.check()
 	}
@@ -279,6 +311,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	)
 	context.subscriptions.push(compilerDiagnostics)
 	compilerDiagnostics.activate(context)
+	onEngineStateChanged = () => compilerDiagnostics.onEngineStateChanged()
 
 	const importCost = new ImportCostController()
 	context.subscriptions.push(importCost)
@@ -316,12 +349,20 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	// Register commands regardless of whether VLS is enabled
 	await registerCommands(context)
 	registerContributorCommands(context)
+	/** Terminal commands need the same resource-scoped, managed-aware compiler
+	 * as tasks; raw `v.executablePath` misses managed installs and a path with
+	 * spaces would be split into two shell words. */
+	const vShellCommand = (args: string[]): string => {
+		const editor = vscode.window.activeTextEditor
+		const folder = editor ? vscode.workspace.getWorkspaceFolder(editor.document.uri) : undefined
+		const resource = folder?.uri ?? editor?.document.uri
+		const cmd = resolvedVCommand(resource, folder?.uri.fsPath) ?? vSetting(resource)
+		return [cmd, ...args].map(shellQuoteArgument).join(" ")
+	}
 	const shellOut = async (args: string[]) => {
 		const term = vscode.window.createTerminal("V")
 		term.show()
-		term.sendText(
-			[vscode.workspace.getConfiguration("v").get("executablePath", "v"), ...args].join(" "),
-		)
+		term.sendText(vShellCommand(args))
 	}
 	for (const [cmd, args] of [
 		["v.vpm.outdated", ["outdated"]],
@@ -376,13 +417,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			if (!input) return
 			const term = vscode.window.createTerminal("V")
 			term.show()
-			term.sendText(
-				[
-					vscode.workspace.getConfiguration("v").get("executablePath", "v"),
-					"where",
-					...input.split(/\s+/),
-				].join(" "),
-			)
+			term.sendText(vShellCommand(["where", ...input.split(/\s+/)]))
 		}),
 	)
 	context.subscriptions.push(
@@ -459,6 +494,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			if (document.languageId !== "v" && document.languageId !== "v.mod") {
 				return
 			}
+			setWorkspaceHasVFiles(true)
 			if (!toolsChecked) {
 				toolsChecked = true
 				void toolManager.check()
@@ -501,7 +537,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				return
 			}
 			if (!vlsManager) {
-				vlsManager = new VlsManager(taskManager)
+				vlsManager = new VlsManager(taskManager, undefined, () => onEngineStateChanged?.())
 			}
 			vlsHealthMonitor.clearOverride()
 			await vlsManager.restart()
@@ -543,6 +579,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				if (
 					e.affectsConfiguration("v.vls") ||
 					e.affectsConfiguration("vls") ||
+					e.affectsConfiguration("v.diagnostics.engine") ||
 					e.affectsConfiguration("v.executablePath")
 				) {
 					await vlsManager.sendSettingsNow()

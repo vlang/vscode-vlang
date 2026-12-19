@@ -16,6 +16,15 @@ export function engineChanged(change: SettingChange): boolean {
 	return change.affectsConfiguration("v.engine")
 }
 
+/** Whether VLS may publish diagnostics, given the diagnostics owner.
+ *
+ * An explicit compiler owner must silence the VLS collection: otherwise both
+ * engines publish into Problems even though the user chose one owner.
+ */
+export function vlsDiagnosticsAllowed(diagnosticsEngine: string, enabled: boolean): boolean {
+	return enabled && diagnosticsEngine !== "compiler"
+}
+
 /** Whether VLS may start, given the engine and the VLS-specific toggle. */
 export function isVlsEngineEnabled(engine: string, vlsEnabled: boolean): boolean {
 	return engine !== "compiler" && vlsEnabled

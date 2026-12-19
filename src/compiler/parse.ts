@@ -51,6 +51,7 @@ export function severityToVscode(severity: string): vscode.DiagnosticSeverity {
 		case "warning":
 			return vscode.DiagnosticSeverity.Warning
 		case "note":
+		case "notice":
 		case "info":
 			return vscode.DiagnosticSeverity.Information
 		case "hint":

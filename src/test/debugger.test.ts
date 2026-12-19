@@ -57,6 +57,20 @@ describe("V debug configuration provider", () => {
 		assert.deepStrictEqual(state.errors, [])
 	})
 
+	it("defers ${input:...} and ${env:...} PIDs to the substituted hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		for (const value of ["${input:pid}", "${env:PID}"]) {
+			const resolved = await provider.resolveDebugConfiguration(
+				undefined,
+				attachConfig(value),
+			)
+			assert.ok(resolved, `${value} was rejected before substitution`)
+			assert.strictEqual(resolved.processId, value)
+			assert.strictEqual(resolved.pid, undefined)
+		}
+		assert.deepStrictEqual(state.errors, [])
+	})
+
 	it("converts a numeric processId in the first hook", async () => {
 		const provider = new VDebugConfigurationProvider()
 		const resolved = await provider.resolveDebugConfiguration(undefined, attachConfig("1234"))
