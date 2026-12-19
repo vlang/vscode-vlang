@@ -13,10 +13,12 @@ import {
 	gdbSetupCommandToCli,
 	isCommandReference,
 	isUnresolvedCommandReference,
+	isUnresolvedVariable,
 	shouldSkipProcessPicker,
 	lldbDapFields,
 	lldbRemoteAttachFields,
 	buildDapEnv,
+	dapEnvBase,
 	mainFunctionLines,
 	missingCppdbgMessage,
 	missingDebuggerMessage,
@@ -110,7 +112,7 @@ interface AdapterSelection {
  * on `Content-Length` errors, so an explicit `gdb-dap` that fails the probe
  * cancels the session instead of falling back silently.
  */
-async function selectAdapter(
+export async function selectAdapter(
 	miMode: VDebuggerMode,
 	debuggerPath: string,
 	workspaceFolder?: string,
@@ -118,6 +120,24 @@ async function selectAdapter(
 ): Promise<AdapterSelection | undefined> {
 	const configured = vscode.workspace.getConfiguration("v").get<string>("debug.adapter", "auto")
 	const hasCppdbg = !!vscode.extensions.getExtension(cppdbgExtensionId)
+	// `miDebuggerServerAddress` is a cppdbg field: the built-in DAP adapters
+	// ignore it on launch, so a remote launch reaching them would run against
+	// the wrong host with an untranslated address in its payload. Decide that
+	// before the pipe/LLDB branches below can return, so no adapter path can
+	// silently bypass the fallback or the rejection.
+	if (options?.remote) {
+		if (configured !== "auto" && configured !== "cppdbg") {
+			void vscode.window.showErrorMessage(
+				`Cannot debug: v.debug.adapter is "${configured}" but the launch uses miDebuggerServerAddress; use "cppdbg" or "auto".`,
+			)
+			return undefined
+		}
+		if (!hasCppdbg) {
+			void vscode.window.showErrorMessage(missingCppdbgMessage())
+			return undefined
+		}
+		return { adapter: "cppdbg", coreFileDap: false }
+	}
 	if (options?.pipeTransport) {
 		// A remote pipe is unprobable: the remote `debuggerPath` is never
 		// resolved against the local PATH, so no probe may run against it.
@@ -192,21 +212,6 @@ async function selectAdapter(
 			'Cannot debug: v.debug.adapter is "lldb-dap" but MIMode is "gdb". Use "gdb-dap" or "auto".',
 		)
 		return undefined
-	}
-	if (options?.remote) {
-		if (configured === "gdb-dap") {
-			void vscode.window.showErrorMessage(
-				'Cannot debug: v.debug.adapter is "gdb-dap" but the launch uses miDebuggerServerAddress; use "cppdbg" or "auto".',
-			)
-			return undefined
-		}
-		if (configured === "auto") {
-			if (!hasCppdbg) {
-				void vscode.window.showErrorMessage(missingCppdbgMessage())
-				return undefined
-			}
-			return { adapter: "cppdbg", coreFileDap: false }
-		}
 	}
 	const probe = await probeGdbCapability(debuggerPath)
 	if (probe.adapter === "gdb-dap") {
@@ -386,13 +391,14 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			const coreFile = (vConfiguration.coreFile ?? "").trim() || undefined
 			const target = (vConfiguration.miDebuggerServerAddress ?? "").trim() || undefined
 			let processId = String(vConfiguration.processId ?? "").trim() || undefined
-			// A `${command:...}` PID is not a PID yet: VS Code substitutes
-			// command variables between this hook and the next one, so both
+			// An unsubstituted variable is not a PID yet: VS Code substitutes
+			// `${command:...}`, `${input:...}`, `${env:...}` and the
+			// predefined variables between this hook and the next one, so both
 			// the conversion and the validation of the value are deferred to
-			// resolveDebugConfigurationWithSubstitutedVariables. This covers
-			// the documented picker and a custom command alike.
+			// resolveDebugConfigurationWithSubstitutedVariables. Deferring only
+			// command references would reject a valid `${input:pid}` here.
 			const pendingProcessId =
-				processId && isUnresolvedCommandReference(processId) ? processId : undefined
+				processId && isUnresolvedVariable(processId) ? processId : undefined
 			if (processId && shouldSkipProcessPicker({ processId, coreFile, target })) {
 				processId = undefined
 			} else if (!processId && !coreFile && !target) {
@@ -407,11 +413,19 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				processId = picked
 			}
 			if (adapter === "cppdbg") {
+				// cppdbg has no core-file support and drops `coreFile` from
+				// its config, so a numeric PID next to a dump would silently
+				// attach to the live process instead. Reject the dump
+				// regardless of whether a PID is also present.
+				if (coreFile) {
+					void vscode.window.showErrorMessage(
+						'Cannot debug: core-file attach needs the built-in adapter; set v.debug.adapter to "auto" or "gdb-dap".',
+					)
+					return undefined
+				}
 				if (!processId) {
 					void vscode.window.showErrorMessage(
-						coreFile
-							? 'Cannot debug: core-file attach needs the built-in adapter; set v.debug.adapter to "auto" or "gdb-dap".'
-							: "Cannot debug: attach needs a processId, e.g. ${command:v.pickProcess}.",
+						"Cannot debug: attach needs a processId, e.g. ${command:v.pickProcess}.",
 					)
 					return undefined
 				}
@@ -558,8 +572,12 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 					}
 					// GDB/LLDB DAP replace the debuggee environment with `env`,
 					// so seed it from the inherited environment: an explicit
-					// entry must add to PATH, not wipe it. The envFile merges
-					// later in `resolveDebugConfigurationWithSubstitutedVariables`,
+					// entry must add to PATH, not wipe it. A pipeTransport
+					// session runs the debugger remotely, so `dapEnvBase`
+					// returns an empty base there — inheriting process.env
+					// would leak local credentials and clobber the remote
+					// PATH/HOME. The envFile merges later in
+					// `resolveDebugConfigurationWithSubstitutedVariables`,
 					// once VS Code has substituted variables in its path — and
 					// read errors surface as a warning there instead of a
 					// silent empty map. Nothing configured means no `env` at
@@ -568,7 +586,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 						(vConfiguration.environment?.length ?? 0) > 0 ||
 						!!(vConfiguration.envFile ?? "").trim()
 					const finalEnv = hasExplicitEnv
-						? buildDapEnv(vConfiguration.environment)
+						? buildDapEnv(vConfiguration.environment, dapEnvBase(vConfiguration))
 						: undefined
 					return {
 						...configuration,
@@ -612,8 +630,9 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 	 * `envFile` like `${workspaceFolder}/.env` would be read literally
 	 * there and silently yield nothing. Here the path is already
 	 * substituted: parse it (`KEY=VALUE`, `#` comments and blank lines
-	 * ignored) and merge over the inherited environment, under the
-	 * explicit `environment` entries. A read error warns instead of
+	 * ignored) and merge over the inherited environment — empty for a
+	 * remote `pipeTransport` launch — under the explicit `environment`
+	 * entries. A read error warns instead of
 	 * failing the session. `envFile` itself is dropped from the resolved
 	 * config: neither GDB DAP nor lldb-dap consumes it (the `cppdbg`
 	 * path, which does, never reaches this hook).
@@ -685,7 +704,11 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				`Cannot read envFile ${vConfiguration.envFile}: ${detail}. Launching without it.`,
 			)
 		}
-		return withEnvFileEntries(configuration, fileEntries) as vscode.DebugConfiguration
+		return withEnvFileEntries(
+			configuration,
+			fileEntries,
+			dapEnvBase(vConfiguration),
+		) as vscode.DebugConfiguration
 	}
 }
 

@@ -1,7 +1,7 @@
 import * as assert from "assert"
 import { beforeEach, describe, it } from "node:test"
 import type * as vscode from "vscode"
-import { VDebugConfigurationProvider } from "../debugger"
+import { selectAdapter, VDebugConfigurationProvider } from "../debugger"
 import { resetVscode, setSetting, state } from "./fixtures/vscode"
 
 // The pipe only exists to skip the local gdb probe in these tests; node is
@@ -141,5 +141,78 @@ describe("V debug configuration provider", () => {
 		assert.strictEqual(resolved.type, "cppdbg")
 		assert.strictEqual(resolved.processId, "${command:myExtension.getPid}")
 		assert.deepStrictEqual(state.errors, [])
+	})
+
+	it("defers input and env variable PIDs until substitution", async () => {
+		for (const variable of ["${input:pid}", "${env:V_DEBUG_PID}"]) {
+			resetVscode()
+			const provider = new VDebugConfigurationProvider()
+			const resolved = await provider.resolveDebugConfiguration(
+				undefined,
+				attachConfig(variable),
+			)
+			assert.ok(resolved, variable)
+			assert.strictEqual(resolved.processId, variable)
+			assert.strictEqual(resolved.pid, undefined)
+			assert.deepStrictEqual(state.errors, [])
+		}
+	})
+
+	it("converts a substituted input variable to a pid in the second hook", async () => {
+		const provider = new VDebugConfigurationProvider()
+		const first = await provider.resolveDebugConfiguration(
+			undefined,
+			attachConfig("${input:pid}"),
+		)
+		assert.ok(first)
+		const second = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
+			...first,
+			processId: "4321",
+		})
+		assert.ok(second)
+		assert.strictEqual(second.pid, 4321)
+		assert.strictEqual(second.processId, undefined)
+	})
+
+	it("rejects a core file on cppdbg even with a numeric PID", async () => {
+		// cppdbg drops coreFile, so a live PID next to a dump would silently
+		// attach to the process instead of opening the requested dump.
+		setSetting("v.debug.adapter", "cppdbg")
+		state.extensions.set("ms-vscode.cpptools", {})
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, {
+			...attachConfig("1234"),
+			coreFile: "/tmp/core.test",
+			miDebuggerPath: process.execPath,
+		})
+		assert.strictEqual(resolved, undefined)
+		assert.match(state.errors[0] ?? "", /core-file attach needs the built-in adapter/)
+	})
+
+	it("falls back to cppdbg for a remote LLDB launch over a pipe", async () => {
+		// The pipe branch used to return lldb-dap before the remote guard ran,
+		// leaving an untranslated miDebuggerServerAddress in the payload.
+		setSetting("v.debug.adapter", "auto")
+		state.extensions.set("ms-vscode.cpptools", {})
+		const selection = await selectAdapter("lldb", "/remote/lldb-dap", undefined, {
+			pipeTransport: true,
+			remote: true,
+		})
+		assert.deepStrictEqual(selection, { adapter: "cppdbg", coreFileDap: false })
+		assert.deepStrictEqual(state.errors, [])
+	})
+
+	it("rejects a remote launch over a pipe on a built-in adapter", async () => {
+		for (const configured of ["gdb-dap", "lldb-dap"]) {
+			resetVscode()
+			setSetting("v.debug.adapter", configured)
+			state.extensions.set("ms-vscode.cpptools", {})
+			const selection = await selectAdapter("gdb", "/remote/gdb", undefined, {
+				pipeTransport: true,
+				remote: true,
+			})
+			assert.strictEqual(selection, undefined, configured)
+			assert.match(state.errors[0] ?? "", /miDebuggerServerAddress/, configured)
+		}
 	})
 })

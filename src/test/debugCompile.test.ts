@@ -1,4 +1,5 @@
 import * as assert from "assert"
+import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
@@ -7,14 +8,17 @@ import {
 	cppdbgLaunchConfig,
 	buildDapEnv,
 	dapAttachFields,
+	dapEnvBase,
 	debugBinaryPath,
 	debugCompileArgs,
 	gdbSetupCommandToCli,
 	gdbSetupCommands,
 	isCommandReference,
 	isUnresolvedCommandReference,
+	isUnresolvedVariable,
 	shouldSkipProcessPicker,
 	lldbDapFields,
+	lldbRemoteAttachFields,
 	mainFunctionLines,
 	missingCppdbgMessage,
 	missingDebuggerMessage,
@@ -586,6 +590,33 @@ describe("V debug compile", () => {
 			assert.ok(!isUnresolvedCommandReference(""))
 		})
 
+		it("recognizes every unsubstituted VS Code variable form", () => {
+			// `${input:...}` and `${env:...}` are just as unresolved as a
+			// command at the first hook; all forms must be deferred.
+			for (const value of [
+				"${command:myExtension.getPid}",
+				"${input:pid}",
+				"${env:V_DEBUG_PID}",
+				"${workspaceFolder}/pid",
+			]) {
+				assert.ok(isUnresolvedVariable(value), value)
+			}
+			assert.ok(!isUnresolvedVariable("1234"))
+			assert.ok(!isUnresolvedVariable(""))
+		})
+
+		it("uses lldb-dap's hostname field for a remote attach", () => {
+			// lldb-dap reads `gdb-remote-hostname`, not `gdb-remote-host`;
+			// the old name made it connect to its localhost default.
+			assert.deepStrictEqual(lldbRemoteAttachFields("devbox:2345"), {
+				"gdb-remote-hostname": "devbox",
+				"gdb-remote-port": 2345,
+			})
+			assert.deepStrictEqual(lldbRemoteAttachFields("devbox"), {
+				attachCommands: ["gdb-remote devbox"],
+			})
+		})
+
 		it("skips the picker reference when a core file is present", () => {
 			// The attach schema defaults processId to the picker, so a
 			// core-file-only config still carries it; running the picker
@@ -670,6 +701,36 @@ describe("V debug compile", () => {
 			assert.strictEqual(env.FROM_FILE, "1")
 			assert.strictEqual(env.VFLAGS, "explicit")
 			assert.strictEqual(env.PATH, "/usr/bin")
+		})
+
+		it("does not inherit the local environment for a remote pipe launch", () => {
+			// A pipeTransport debugger runs on a remote host: inheriting the
+			// extension host's process.env would leak local credentials and
+			// overwrite the remote PATH/HOME. Only explicit entries go over.
+			const base = { PATH: "/local/bin", SECRET: "local-secret" }
+			assert.deepStrictEqual(dapEnvBase({ pipeTransport: {} }, base), {})
+			assert.strictEqual(dapEnvBase({}, base), base)
+			const env = buildDapEnv(
+				[{ name: "FOO", value: "bar" }],
+				dapEnvBase({ pipeTransport: {} }, base),
+			)
+			assert.deepStrictEqual(env, { FOO: "bar" })
+		})
+
+		it("keeps remote envFile merges free of local variables", () => {
+			// The second hook rebuilds env from its base; a pipe launch must
+			// not pull process.env back in when merging the envFile.
+			const resolved = withEnvFileEntries(
+				{
+					type: "v",
+					request: "launch",
+					program: "/tmp/v-debug-main",
+					pipeTransport: { pipeProgram: "ssh", debuggerPath: "/usr/bin/gdb" },
+					environment: [{ name: "FOO", value: "bar" }],
+				},
+				{ FROM_FILE: "1" },
+			)
+			assert.deepStrictEqual(resolved.env, { FOO: "bar", FROM_FILE: "1" })
 		})
 
 		it("parses KEY=VALUE files, skipping comments and blanks", () => {
@@ -833,6 +894,25 @@ describe("V debug compile", () => {
 				preRunCommands: [],
 				initCommands: ['command script import "/a b/v_formatters.py"'],
 			})
+		})
+	})
+
+	describe("debugger script regressions", () => {
+		it("anchors the LLDB string formatter to V's exact type", () => {
+			const source = fs.readFileSync(
+				path.join(__dirname, "..", "..", "scripts", "lldb", "v_formatters.py"),
+				"utf8",
+			)
+			assert.match(source, /v_string_summary "\^string\$"/)
+		})
+
+		it("guards the Yama prctl opt-out to Linux", () => {
+			const source = fs.readFileSync(
+				path.join(__dirname, "..", "..", "scripts", "verify-dap.mjs"),
+				"utf8",
+			)
+			assert.match(source, /#ifdef __linux__[\s\S]*?#include <sys\/prctl\.h>[\s\S]*?#endif/)
+			assert.match(source, /#ifdef __linux__[\s\S]*?prctl\(PR_SET_PTRACER[\s\S]*?#endif/)
 		})
 	})
 })

@@ -105,6 +105,8 @@ int main(void) { crash(); return 0; }
 // The victim opts out of Yama scope 1 via PR_SET_PTRACER_ANY, so gdb may
 // attach to it even though it is not gdb's child — stock Ubuntu confines
 // ptrace to descendants otherwise. Windows has no prctl: Sleep instead.
+// macOS has no <sys/prctl.h>/prctl either, so the Yama opt-out is Linux-only
+// and every other POSIX host keeps the portable pause() loop.
 const VICTIM_C = `#ifdef _WIN32
 #include <windows.h>
 int main(void) {
@@ -112,13 +114,17 @@ int main(void) {
   return 0;
 }
 #else
-#include <sys/prctl.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
 #ifndef PR_SET_PTRACER_ANY
 #define PR_SET_PTRACER_ANY ((unsigned long)-1)
 #endif
+#endif
 int main(void) {
+#ifdef __linux__
   prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+#endif
   for (;;) pause();
   return 0;
 }

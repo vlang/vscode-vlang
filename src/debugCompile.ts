@@ -541,6 +541,17 @@ export function isUnresolvedCommandReference(value: string): boolean {
 	return /\$\{command:[^}]+\}/.test(value)
 }
 
+/** Whether a value still contains any unsubstituted VS Code variable.
+ *
+ * `${command:...}`, `${input:...}`, `${env:...}` and the predefined
+ * variables (`${workspaceFolder}`, `${cwd}`, ...) are all substituted by VS
+ * Code between the two provider hooks. None of them can be validated as a
+ * PID before that happens, so every form is deferred — not just commands.
+ */
+export function isUnresolvedVariable(value: string): boolean {
+	return /\$\{[^}]+\}/.test(value)
+}
+
 /** Whether a `${command:...}` picker reference should be ignored for attach.
  *
  * The attach schema defaults `processId` to `${command:v.pickProcess}`, so a
@@ -581,7 +592,7 @@ export function lldbRemoteAttachFields(target: string): Record<string, unknown> 
 		const host = trimmed.slice(0, lastColon)
 		const port = Number(trimmed.slice(lastColon + 1))
 		if (Number.isInteger(port) && port > 0) {
-			return { "gdb-remote-host": host, "gdb-remote-port": port }
+			return { "gdb-remote-hostname": host, "gdb-remote-port": port }
 		}
 	}
 	return { attachCommands: [`gdb-remote ${trimmed}`] }
@@ -651,13 +662,30 @@ export function parseEnvFile(text: string): Record<string, string> {
 	return entries
 }
 
+/** The environment base a DAP session inherits.
+ *
+ * A local session inherits the extension host's environment so an explicit
+ * `environment` entry can add to PATH instead of wiping it. A pipeTransport
+ * session runs the debugger on a remote host: inheriting `process.env` there
+ * would leak local credentials into the remote launch payload and overwrite
+ * the remote PATH/HOME, so its base is empty and only explicit (or envFile)
+ * entries are sent. With no `env` at all the remote debugger keeps its own
+ * environment naturally. */
+export function dapEnvBase(
+	config: object,
+	base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+	return (config as { pipeTransport?: unknown }).pipeTransport ? {} : base
+}
+
 /** Build the `env` object a built-in DAP launch sends.
  *
  * GDB/LLDB DAP replace the debuggee environment with `env` instead of
  * merging, so sending only the configured entries would drop PATH, HOME
  * and everything else inherited. Start from the inherited environment and
  * overlay in increasing precedence: inherited < envFile entries <
- * explicit `environment` entries. */
+ * explicit `environment` entries. For a remote pipeTransport session the
+ * inherited base is empty (see `dapEnvBase`). */
 export function buildDapEnv(
 	explicit?: CppdbgEnvironmentEntry[],
 	base: NodeJS.ProcessEnv = process.env,
@@ -699,11 +727,11 @@ export interface DapLaunchEnvConfig {
 export function withEnvFileEntries(
 	configuration: DapLaunchEnvConfig & Record<string, unknown>,
 	fileEntries: Record<string, string>,
-	base: NodeJS.ProcessEnv = process.env,
+	base?: NodeJS.ProcessEnv,
 ): DapLaunchEnvConfig & Record<string, unknown> {
 	const resolved: DapLaunchEnvConfig & Record<string, unknown> = {
 		...configuration,
-		env: buildDapEnv(configuration.environment, base, fileEntries),
+		env: buildDapEnv(configuration.environment, base ?? dapEnvBase(configuration), fileEntries),
 	}
 	delete resolved.envFile
 	return resolved

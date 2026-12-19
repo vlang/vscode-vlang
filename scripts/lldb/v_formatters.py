@@ -55,7 +55,10 @@ def v_map_summary(val, dict):
 
 
 def __lldb_init_module(debugger, dict):
-    debugger.HandleCommand('type summary add -x -F v_formatters.v_string_summary "string"')
+    # Anchor to V's exact `string` type: an unanchored pattern also matches
+    # types such as `main__substring` and `std::string`, which lack V's
+    # `len`/`str` members and would display a misleading empty string.
+    debugger.HandleCommand('type summary add -x -F v_formatters.v_string_summary "^string$"')
     debugger.HandleCommand('type summary add -x -F v_formatters.v_array_summary "^(Array|array)$"')
     debugger.HandleCommand('type summary add -x -F v_formatters.v_map_summary "^map$"')
     print("V pretty printers loaded")
