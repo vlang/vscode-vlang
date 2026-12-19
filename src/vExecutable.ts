@@ -1,13 +1,30 @@
 import * as path from "path"
-import { WorkspaceFolder } from "vscode"
+import { Uri, WorkspaceFolder } from "vscode"
+import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
 import { configuredCommand, resolvedCommand } from "./vCommand"
+
+/** The configured `v` compiler setting with legacy and managed-tool fallbacks applied. */
+export function vSetting(resource?: Uri): string {
+	return effectiveToolSetting(
+		"v",
+		migratedSetting("v", "executablePath", "vls", "vCommand", "v", resource),
+	)
+}
+
+/** The resolved `v` compiler for a resource, or undefined when none is executable. */
+export function resolvedVCommand(
+	resource: Uri | undefined,
+	cwd: string | undefined,
+): string | undefined {
+	return resolvedCommand(vSetting(resource), cwd)
+}
 
 /** The `v` compiler to use for a folder.
  *
  * Resolved the way VLS and the tasks resolve it, including the settings kept from
- * the former VLS extension, so a user who pointed `v.executablePath` somewhere
- * once gets the same compiler everywhere.
+ * the former VLS extension and this machine's managed tool installation, so a user
+ * who pointed `v.executablePath` somewhere once gets the same compiler everywhere.
  *
  * A folder is required rather than taken from the active editor, because the
  * features that use this can serve more than one folder at a time, and a server
@@ -18,10 +35,9 @@ import { configuredCommand, resolvedCommand } from "./vCommand"
  * setting that is blank.
  */
 export function vCommandFor(folder: WorkspaceFolder): string {
-	const configured = migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder.uri)
+	const setting = vSetting(folder.uri)
 	return (
-		resolvedCommand(configured, folder.uri.fsPath) ??
-		configuredCommand(configured, folder.uri.fsPath)
+		resolvedCommand(setting, folder.uri.fsPath) ?? configuredCommand(setting, folder.uri.fsPath)
 	)
 }
 
@@ -36,7 +52,7 @@ export function vCommandForProgram(programPath: string, folder?: WorkspaceFolder
 	if (folder) {
 		return vCommandFor(folder)
 	}
-	const configured = migratedSetting("v", "executablePath", "vls", "vCommand", "v", undefined)
+	const setting = vSetting(undefined)
 	const cwd = path.dirname(programPath)
-	return resolvedCommand(configured, cwd) ?? configuredCommand(configured, cwd)
+	return resolvedCommand(setting, cwd) ?? configuredCommand(setting, cwd)
 }

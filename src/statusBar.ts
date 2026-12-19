@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import { effectiveToolSetting } from "./managedTools"
 import { migratedSetting } from "./settings"
+import { runDoctorAsync } from "./doctor"
 
 /** What the status bar item reports.
  *
@@ -75,6 +76,58 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 				event.affectsConfiguration("vls.vCommand")
 			) {
 				refresh()
+			}
+		}),
+	)
+
+	// Health indicator driven by Doctor (async: never blocks the extension host).
+	const health = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9)
+	health.name = "V health"
+	health.text = "$(loading~spin) V health"
+	health.tooltip = "Checking toolchain…"
+	health.command = "v.doctor"
+	health.show()
+	const refreshHealth = async () => {
+		try {
+			const result = await runDoctorAsync()
+			const icon =
+				result.status === "green"
+					? "$(pass)"
+					: result.status === "yellow"
+						? "$(warning)"
+						: "$(error)"
+			health.text = `${icon} V health`
+			health.tooltip = "Click to run V: Doctor"
+			health.command = "v.doctor"
+			health.show()
+		} catch {
+			health.text = "$(question) V health"
+			health.command = "v.doctor"
+			health.show()
+		}
+	}
+	void refreshHealth()
+	context.subscriptions.push(health)
+
+	// Build-profile picker: shows selected profile, click to change.
+	const profile = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 8)
+	profile.name = "V profile"
+	const refreshProfile = () => {
+		const name = vscode.workspace.getConfiguration("v").get<string>("buildProfile", "debug")
+		profile.text = `$(gear) V: ${name}`
+		profile.tooltip = "Select V build profile"
+		profile.command = "v.selectBuildProfile"
+		profile.show()
+	}
+	refreshProfile()
+	context.subscriptions.push(
+		profile,
+		vscode.workspace.onDidChangeConfiguration((event) => {
+			if (
+				event.affectsConfiguration("v.buildProfile") ||
+				event.affectsConfiguration("v.profiles")
+			) {
+				refreshProfile()
 			}
 		}),
 	)

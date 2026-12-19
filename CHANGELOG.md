@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Debugging no longer requires the C/C++ extension: a gdb DAP adapter (gdb -i=dap, gdb >= 13 + Python) is used when available, with an optional cppdbg fallback. Adds `v.debug.adapter` preflight, `v.debug.usePrettyPrinters`, coreFile attach, `v.pickProcess`, scripts/verify-dap.mjs, and a DAP verification CI workflow.
 - **Vlang: Show Commands**, which opens the Command Palette filtered to this
   extension's commands.
 - **V: Toggle Test File**, which walks the `foo.v` / `foo_test.v` pairing in both

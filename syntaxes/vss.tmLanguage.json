@@ -64,7 +64,7 @@
 			"patterns": [
 				{
 					"name": "constant.numeric.color.hex.vss",
-					"match": "(?:[:\\s,(])\\K#[0-9a-fA-F]{3,8}\\b(?!(?:(?!:\\s)[^;{}()])*\\{)"
+					"match": "(?:[:,(]\\s*)\\K#[0-9a-fA-F]{3,8}\\b(?!(?:(?!:\\s)[^;{}()])*\\{)"
 				},
 				{
 					"name": "constant.numeric.vss",
