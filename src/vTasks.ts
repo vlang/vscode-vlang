@@ -491,6 +491,12 @@ export function registerVTasks(context: vscode.ExtensionContext): VTaskManager {
 		vscode.commands.registerCommand("vls.vet", () => runPaletteTask("vet", manager)),
 		vscode.commands.registerCommand("vls.fmt", () => runPaletteTask("fmt", manager)),
 		vscode.commands.registerCommand("vls.coverage.clear", () => coverage.clear()),
+		// The process ends before onDidEndTask fires. Clearing the execution here
+		// keeps a finished task from being terminated when the next task with
+		// the same key starts, which races the terminal teardown on macOS.
+		vscode.tasks.onDidEndTaskProcess((event) => {
+			manager.endExecution(event.execution)
+		}),
 		vscode.tasks.onDidEndTask((event) => {
 			manager.endExecution(event.execution)
 		}),
