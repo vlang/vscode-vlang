@@ -891,3 +891,89 @@ describe("VML scope precedence (review findings)", () => {
 		assert.strictEqual(resolved["color"], "blue")
 	})
 })
+
+describe("VML round-5 reviewer fixes", () => {
+	it("reads a property declaration before a child header", () => {
+		const nodes = parseVml("Screen {\n\tproperty title string\n\tLabel { text: hello }\n}")
+		const screen = nodes[0]
+		assert.ok(screen)
+		assert.deepStrictEqual(
+			screen.children.map((child) => child.kind),
+			["Label"],
+		)
+	})
+
+	it("skips module and import directives before block headers", () => {
+		const nodes = parseVml("module main\nimport widgets\nScreen {\n\tButton { id: target }\n}")
+		assert.strictEqual(nodes.length, 1)
+		assert.strictEqual(nodes[0]?.kind, "Screen")
+		assert.strictEqual(nodes[0]?.startLine, 2)
+	})
+
+	it("splits dotted header classes into the node's class list", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\t.primary { color: red; }\n\t}\n\tView.primary.big {\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const view = nodes[0]?.children[0]
+		assert.ok(view)
+		const resolved = resolvedDeclarations(view, collectRules(nodes, view))
+		assert.strictEqual(resolved["color"], "red")
+	})
+
+	it("keeps source order between a Style rule and a later direct rule", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle { .action { color: red; } }\n\t.action { color: blue; }\n\tButton { id: target class: action }\n}",
+		)
+		const button = nodes[0]?.children[0]
+		assert.ok(button)
+		const resolved = resolvedDeclarations(button, collectRules(nodes, button))
+		assert.strictEqual(resolved["color"], "blue")
+	})
+
+	it("backtracks descendant candidates when a child step needs an outer ancestor", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle { .a > .b Button { color: red; } }\n\tView.a {\n\t\tView.b {\n\t\t\tView.b {\n\t\t\t\tButton { id: target }\n\t\t\t}\n\t\t}\n\t}\n}",
+		)
+		const outerB = nodes[0]?.children[0]?.children[0]
+		const innerB = outerB?.children[0]
+		const button = innerB?.children[0]
+		assert.ok(button)
+		const resolved = resolvedDeclarations(
+			button,
+			collectRules(nodes, button),
+			ancestorsOf(nodes, button),
+		)
+		assert.strictEqual(resolved["color"], "red")
+	})
+
+	it("keeps an ancestor rule's custom property when a deeper scope is entered", () => {
+		const nodes = parseVml(
+			"Screen {\n\tStyle {\n\t\t--brand: blue;\n\t\tview { --brand: red; }\n\t\tbutton { color: var(--brand); }\n\t}\n\tView {\n\t\tButton { id: target }\n\t}\n}",
+		)
+		const view = nodes[0]?.children[0]
+		const button = view?.children[0]
+		assert.ok(button)
+		const resolved = resolvedDeclarations(
+			button,
+			collectRules(nodes, button),
+			ancestorsOf(nodes, button),
+			collectVariables(nodes),
+		)
+		assert.strictEqual(resolved["color"], "red")
+	})
+
+	it("restores a node's mode-specific authored variable", () => {
+		const nodes = parseVml(
+			"Screen {\n\tButton {\n\t\tStyle {\n\t\t\t--brand: red;\n\t\t\tlight { --brand: white; }\n\t\t\tdark { --brand: black; }\n\t\t\tbutton { color: var(--brand); }\n\t\t}\n\t}\n}",
+		)
+		const button = nodes[0]?.children[0]
+		assert.ok(button)
+		const resolved = resolvedDeclarations(
+			button,
+			collectRules(nodes, button),
+			ancestorsOf(nodes, button),
+			collectVariables(nodes, button),
+		)
+		assert.strictEqual(resolved["color"], "white (light) / black (dark)")
+	})
+})

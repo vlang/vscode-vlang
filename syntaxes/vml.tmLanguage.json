@@ -114,13 +114,16 @@
 			"patterns": [
 				{
 					"name": "meta.declaration.vml",
-					"match": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(:)\\s*([^;\\}]+)(;?)",
-					"captures": {
+					"begin": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(:)",
+					"beginCaptures": {
 						"1": { "name": "support.type.property-name.vml" },
-						"2": { "name": "punctuation.separator.key-value.vml" },
-						"3": { "patterns": [{ "include": "#value" }] },
-						"4": { "name": "punctuation.terminator.vml" }
-					}
+						"2": { "name": "punctuation.separator.key-value.vml" }
+					},
+					"end": "(;)|(?=\\})",
+					"endCaptures": {
+						"1": { "name": "punctuation.terminator.vml" }
+					},
+					"patterns": [{ "include": "#value" }, { "include": "#comments" }]
 				}
 			]
 		},
@@ -163,14 +166,20 @@
 				{
 					"name": "string.quoted.double.vml",
 					"begin": "\"",
-					"end": "\"",
-					"patterns": [{ "include": "#interpolation" }]
+					"end": "(?<!\\\\)\"",
+					"patterns": [
+						{ "name": "constant.character.escape.vml", "match": "\\\\." },
+						{ "include": "#interpolation" }
+					]
 				},
 				{
 					"name": "string.quoted.single.vml",
 					"begin": "'",
-					"end": "'",
-					"patterns": [{ "include": "#interpolation" }]
+					"end": "(?<!\\\\)'",
+					"patterns": [
+						{ "name": "constant.character.escape.vml", "match": "\\\\." },
+						{ "include": "#interpolation" }
+					]
 				},
 				{ "name": "constant.numeric.vml", "match": "\\b\\d+(\\.\\d+)?(px)?\\b" },
 				{ "name": "constant.language.vml", "match": "\\b(true|false|none)\\b" },

@@ -84,6 +84,11 @@ export interface VmlStyleRule {
 	/** Zero-based line of the rule header, for hover ranges. */
 	line: number
 	/**
+	 * Absolute document offset of the rule header. Merged rule lists are
+	 * sorted by it so equal-specificity declarations keep source order.
+	 */
+	offset?: number
+	/**
 	 * Index of the declaring node in the target's ancestor chain, set by
 	 * `collectRules(nodes, target)`. A sheet styles only its own subtree, so
 	 * a rule is in scope for an ancestor at this depth or deeper. Absent when
@@ -865,6 +870,7 @@ function parseRule(
 				condition: "",
 				declarations: { ...declarations },
 				line: lineOf(full, offset),
+				offset,
 			})
 		}
 		for (const block of nested) {
@@ -959,6 +965,17 @@ function parseBody(
 			break
 		}
 		const rest = body.slice(index)
+		// `property name type` is a declaration without a colon, and the header
+		// regex below accepts newlines: without consuming it first,
+		// `property title string\nLabel {` would parse as one header and the
+		// Label would become a style rule instead of a child.
+		const propertyMatch = rest.match(
+			/^property\s+[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_.]*/,
+		)
+		if (propertyMatch) {
+			index += propertyMatch[0].length
+			continue
+		}
 		const blockMatch = rest.match(/^([@A-Za-z_.*#,][A-Za-z0-9_.#:*\s>,@()\-]*?)\s*\{/)
 		const header = (blockMatch?.[1] ?? "").trim()
 		// `@media`/`@container` headers hold `: ` (e.g. `max-width: 600px`)
@@ -1097,7 +1114,11 @@ function appendEmbeddedRules(node: VmlNode, rules: VmlStyleRule[]): void {
 			existing = []
 		}
 	}
-	node.props.__rules = JSON.stringify([...existing, ...rules])
+	// Globals can appear anywhere in the document, so append them by offset
+	// instead of after the node's own rules: source order decides ties.
+	node.props.__rules = JSON.stringify(
+		[...existing, ...rules].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0)),
+	)
 }
 
 /** `@var` and `--var` (custom property) definitions held in a props map. */
@@ -1227,6 +1248,7 @@ function normalizeRules(rules: VmlStyleRule[]): VmlStyleRule[] {
 			condition: typeof rule.condition === "string" ? rule.condition : "",
 			declarations: rule.declarations ?? {},
 			line: rule.line ?? 0,
+			offset: typeof rule.offset === "number" ? rule.offset : undefined,
 			scopeDepth: rule.scopeDepth,
 		}
 	})
@@ -1254,7 +1276,9 @@ function parseBlock(
 	if (!props["class"]) {
 		const [, className] = parseSelector(header)
 		if (className) {
-			props["class"] = className
+			// Header classes are dot-separated (`View.primary.big`); node props
+			// use the space-separated form that `nodeClasses` reads.
+			props["class"] = className.split(".").join(" ")
 		}
 	}
 	const start = positionOf(full, offset)
@@ -1310,6 +1334,9 @@ function parseBlock(
 		}
 	}
 	if (embedded.length > 0) {
+		// Source order decides which equal-specificity rule wins, so merge this
+		// block's own rules with its Style children's by document offset.
+		embedded.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0))
 		node.props.__rules = JSON.stringify(embedded)
 	}
 	if (Object.keys(embeddedVars).length > 0) {
@@ -1335,6 +1362,14 @@ export function parseVml(text: string): VmlNode[] {
 			break
 		}
 		const rest = clean.slice(index)
+		// `module main` and `import widgets` are directives, not headers: the
+		// header regex accepts newlines and would swallow the next block as a
+		// descendant selector. Consume the whole directive line.
+		const directiveMatch = rest.match(/^(?:module|import)\b[^\n]*/)
+		if (directiveMatch) {
+			index += directiveMatch[0].length
+			continue
+		}
 		const blockMatch = rest.match(/^([@A-Za-z_.*#,][A-Za-z0-9_.#:*\s>,@()\-]*?)\s*\{/)
 		const header = (blockMatch?.[1] ?? "").trim()
 		const topCondition = blockMatch ? atRuleCondition(header) : undefined
@@ -1707,38 +1742,35 @@ function selectorMatches(
 			: rule.ancestors.map(() => " ")
 	// Match the ancestor chain backwards from the target: a child `>`
 	// combinator requires the immediately preceding element, while a space
-	// matches any earlier ancestor in order.
-	let pos = ancestors.length - 1
-	for (let step = rule.ancestors.length - 1; step >= 0; step--) {
+	// matches any earlier ancestor in order. Descendant steps backtrack: a
+	// nearer ancestor that matches may still leave an earlier step unmatchable,
+	// while a farther one satisfies the whole chain.
+	const matchStep = (step: number, pos: number): boolean => {
+		if (step < 0) {
+			return true
+		}
 		const wanted = rule.ancestors[step]
 		if (!wanted) {
 			return false
 		}
 		if (combinators[step] === ">") {
-			if (pos < 0) {
-				return false
-			}
 			const matched = ancestors[pos]
 			if (!matched || !partOk(wanted, matched, ancestors.slice(0, pos))) {
 				return false
 			}
-			pos--
-		} else {
-			let found = -1
-			for (let cursor = pos; cursor >= 0; cursor--) {
-				const matched = ancestors[cursor]
-				if (matched && partOk(wanted, matched, ancestors.slice(0, cursor))) {
-					found = cursor
-					break
+			return matchStep(step - 1, pos - 1)
+		}
+		for (let cursor = pos; cursor >= 0; cursor--) {
+			const matched = ancestors[cursor]
+			if (matched && partOk(wanted, matched, ancestors.slice(0, cursor))) {
+				if (matchStep(step - 1, cursor - 1)) {
+					return true
 				}
 			}
-			if (found === -1) {
-				return false
-			}
-			pos = found - 1
 		}
+		return false
 	}
-	return true
+	return matchStep(rule.ancestors.length - 1, ancestors.length - 1)
 }
 
 /**
@@ -2174,37 +2206,39 @@ export function resolvedDeclarations(
 ): Record<string, string> {
 	const normalized = normalizeRules(rules)
 	const matched = matchingRules(node, normalized, ancestors)
-	// The variables in effect at `depth` in the ancestor chain (0 = outermost)
-	// for one color mode. With the scope chain this follows UI2: nearest scope
-	// wins, and inside it the mode-specific value beats the plain one. The flat
-	// maps remain the answer for callers that pass variables by hand.
-	const scopedVariables = (depth: number, dark: boolean): Record<string, string> => {
-		if (!variables.scopes) {
-			return dark
-				? { ...variables.values, ...variables.dark }
-				: { ...variables.values, ...variables.light }
+	// Enter one variable scope at `depth` (0 = outermost) for one color mode.
+	// With the scope chain this follows UI2: nearest scope wins, and inside it
+	// the mode-specific value beats the plain one. Only the newly entered scope
+	// is merged, so a property set by an ancestor rule is not overwritten when
+	// a deeper scope is entered.
+	const enterScope = (depth: number, into: Record<string, string>, dark: boolean): void => {
+		const scope = variables.scopes?.[depth]
+		if (!scope) {
+			return
 		}
-		const out: Record<string, string> = {}
-		for (const scope of variables.scopes.slice(0, depth + 1)) {
-			Object.assign(out, scope.values)
-			Object.assign(out, dark ? scope.dark : scope.light)
-		}
-		return out
+		Object.assign(into, scope.values)
+		Object.assign(into, dark ? scope.dark : scope.light)
 	}
 	const resolveWith = (dark: boolean): Record<string, string> => {
 		const merged: Record<string, string> = {}
 		const vars: Record<string, string> = {}
+		// Callers that pass variables by hand have no scope chain: their flat
+		// maps enter once, at the outermost level.
+		if (!variables.scopes) {
+			Object.assign(vars, variables.values)
+			Object.assign(vars, dark ? variables.dark : variables.light)
+		}
 		// Custom properties inherit down the tree: a rule matching an ancestor
 		// contributes its `--var` declarations to the hovered node even though it
 		// does not match the node itself. Walk outermost first so nearer
 		// ancestors win, then restore the node's own authored values: a value on
 		// the element always beats an inherited one.
 		for (let index = 0; index < ancestors.length; index++) {
+			enterScope(index, vars, dark)
 			const ancestor = ancestors[index]
 			if (!ancestor) {
 				continue
 			}
-			Object.assign(vars, scopedVariables(index, dark))
 			// A sheet styles only its own subtree: rules declared below this
 			// ancestor must not style it.
 			const inScope = normalized.filter(
@@ -2218,12 +2252,13 @@ export function resolvedDeclarations(
 				}
 			}
 		}
-		Object.assign(vars, scopedVariables(ancestors.length, dark))
+		enterScope(ancestors.length, vars, dark)
 		// Only custom properties are restored: a `--var` on the element beats an
 		// inherited one, while theme-scoped `@var`s outrank plain authored values.
+		const authoredTheme = authoredThemeVariables(node)
 		for (const [key, value] of Object.entries(authoredVariables(node))) {
 			if (key.startsWith("--")) {
-				vars[key] = value
+				vars[key] = (dark ? authoredTheme.dark[key] : authoredTheme.light[key]) ?? value
 			}
 		}
 		for (const rule of matched) {
