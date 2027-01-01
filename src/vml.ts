@@ -1145,7 +1145,9 @@ function appendEmbeddedVars(node: VmlNode, vars: Record<string, string>): void {
 			existing = {}
 		}
 	}
-	node.props.__vars = JSON.stringify({ ...existing, ...vars })
+	// `vars` come from the document-level outer scope, so the node's own
+	// values win on a name collision (nearest scope wins).
+	node.props.__vars = JSON.stringify({ ...vars, ...existing })
 }
 
 /** Merge mode-scoped variables into a node's `__themeVars` JSON prop. */
@@ -1165,9 +1167,11 @@ function appendEmbeddedThemeVars(node: VmlNode, themeVars: VmlThemeVariables): v
 			existing = { light: {}, dark: {} }
 		}
 	}
+	// `themeVars` come from the document-level outer scope, so the node's own
+	// mode-specific values win on a name collision.
 	node.props.__themeVars = JSON.stringify({
-		light: { ...existing.light, ...themeVars.light },
-		dark: { ...existing.dark, ...themeVars.dark },
+		light: { ...themeVars.light, ...existing.light },
+		dark: { ...themeVars.dark, ...existing.dark },
 	})
 }
 
@@ -2285,9 +2289,21 @@ export function resolvedDeclarations(
 		}
 		if (node.props["style"] !== undefined) {
 			const style = parseStyleAttribute(node.props["style"] ?? "")
-			for (const [key, value] of Object.entries(style)) {
+			const entries = Object.entries(style)
+			// Custom properties in a `style` attribute are order-independent:
+			// seed all of them before resolving any references to them.
+			for (const [key, value] of entries) {
+				if (key.startsWith("@") || key.startsWith("--")) {
+					vars[key] = value
+				}
+			}
+			for (const [key, value] of entries) {
 				if (key.startsWith("@") || key.startsWith("--")) {
 					vars[key] = resolveValue(value, vars)
+				}
+			}
+			for (const [key, value] of entries) {
+				if (key.startsWith("@") || key.startsWith("--")) {
 					continue
 				}
 				merged[key] = resolveValue(value, vars)

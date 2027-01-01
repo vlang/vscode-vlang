@@ -977,3 +977,62 @@ describe("VML round-5 reviewer fixes", () => {
 		assert.strictEqual(resolved["color"], "white (light) / black (dark)")
 	})
 })
+
+describe("VML global and inline variable precedence (review findings)", () => {
+	it("lets root-local variables win over document-level globals", () => {
+		const nodes = parseVml(
+			[
+				"--brand: blue;",
+				"light { @accent: cyan; }",
+				"dark { @accent: navy; }",
+				"Screen {",
+				"\tStyle {",
+				"\t\t--brand: red;",
+				"\t\tlight { @accent: white; }",
+				"\t\tdark { @accent: black; }",
+				"\t\tButton { color: var(--brand); background: @accent; }",
+				"\t}",
+				"\tButton { id: target }",
+				"}",
+			].join("\n"),
+		)
+		const button = nodes[0]?.children[0]
+		assert.ok(button)
+		const rules = collectRules(nodes, button)
+		const ancestors = ancestorsOf(nodes, button)
+		const vars = collectVariables(nodes, button)
+		assert.strictEqual(vars.values["--brand"], "red")
+		assert.strictEqual(vars.light["@accent"], "white")
+		assert.strictEqual(vars.dark["@accent"], "black")
+		const resolved = resolvedDeclarations(button, rules, ancestors, vars)
+		assert.strictEqual(resolved["color"], "red")
+		assert.strictEqual(resolved["background"], "white (light) / black (dark)")
+		const hover = hoverTextFor(button, rules, ancestors, vars)
+		assert.ok(hover.includes("- color: `red`"))
+		assert.ok(hover.includes("- background: `white (light) / black (dark)`"))
+	})
+
+	it("resolves inline-style custom properties regardless of declaration order", () => {
+		for (const style of [
+			"color: var(--brand); --brand: red",
+			"--brand: red; color: var(--brand)",
+		]) {
+			const nodes = parseVml(
+				`Screen {\n\tButton {\n\t\tid: target\n\t\tstyle: "${style}"\n\t}\n}`,
+			)
+			const button = nodes[0]?.children[0]
+			assert.ok(button)
+			const rules = collectRules(nodes, button)
+			const ancestors = ancestorsOf(nodes, button)
+			const resolved = resolvedDeclarations(
+				button,
+				rules,
+				ancestors,
+				collectVariables(nodes, button),
+			)
+			assert.strictEqual(resolved["color"], "red")
+			assert.strictEqual(resolved["--brand"], undefined)
+			assert.ok(hoverTextFor(button, rules, ancestors).includes("- color: `red`"))
+		}
+	})
+})
