@@ -186,8 +186,8 @@ jobs:
           if printf '%s\n' "$assets" | grep -Fxq "$openvsx_marker"; then
             openvsx_marker_found=true
           fi
-          # Each source marker is recorded before its registry upload. A
-          # matching marker plus an existing registry version lets a retry
+          # Each source marker is recorded only after its registry upload succeeds.
+          # A matching marker plus an existing registry version lets a retry
           # recognize a publish that succeeded before its job stopped.
           openvsx_url="https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg"
           if ! openvsx_response="$(curl --silent --show-error --location --write-out $'\n%{http_code}' "$openvsx_url")"; then
@@ -294,15 +294,6 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Record Marketplace source marker
-        if: steps.registry_versions.outputs.marketplace_published != 'true'
-        run: |
-          pkg="$(node -p "require('./package.json').version")"
-          marker="$RUNNER_TEMP/vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
-          printf '%s\n' "$GITHUB_SHA" > "$marker"
-          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
       # Prefer Marketplace Trusted Publishing (OIDC) as on master, so a tag
       # push works without a personal access token; fall back to VSCE_PAT only
       # when a maintainer has configured that secret.
@@ -316,11 +307,11 @@ jobs:
           fi
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      - name: Record Open VSX source marker
-        if: steps.registry_versions.outputs.openvsx_published != 'true'
+      - name: Record Marketplace source marker
+        if: steps.registry_versions.outputs.marketplace_published != 'true'
         run: |
           pkg="$(node -p "require('./package.json').version")"
-          marker="$RUNNER_TEMP/vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
+          marker="$RUNNER_TEMP/vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
           printf '%s\n' "$GITHUB_SHA" > "$marker"
           gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
         env:
@@ -330,3 +321,12 @@ jobs:
         run: npx --no-install ovsx publish --packagePath ./*.vsix
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      - name: Record Open VSX source marker
+        if: steps.registry_versions.outputs.openvsx_published != 'true'
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          marker="$RUNNER_TEMP/vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$marker"
+          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
