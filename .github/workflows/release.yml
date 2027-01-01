@@ -297,19 +297,9 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
-      # Prefer Marketplace Trusted Publishing (OIDC) as on master, so a tag
-      # push works without a personal access token; fall back to VSCE_PAT only
-      # when a maintainer has configured that secret.
       - name: Publish to Visual Studio Marketplace
         if: steps.registry_versions.outputs.marketplace_published != 'true'
-        run: |
-          if [ -n "${VSCE_PAT:-}" ]; then
-            npx --no-install vsce publish --packagePath ./*.vsix
-          else
-            npx --no-install vsce publish --oidc --packagePath ./*.vsix
-          fi
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --no-install vsce publish --oidc --packagePath ./*.vsix
       - name: Record Marketplace source marker
         if: steps.registry_versions.outputs.marketplace_published != 'true'
         run: |
