@@ -39,6 +39,7 @@ export const state = {
 	commands: new Map<string, (...args: unknown[]) => unknown>(),
 	information: [] as string[],
 	errors: [] as string[],
+	warnings: [] as string[],
 	logs: [] as string[],
 	foldingRanges: [] as FoldingProvider[],
 	codeLenses: [] as CodeLensProvider[],
@@ -46,7 +47,9 @@ export const state = {
 	statusBarItems: [] as StatusBarItem[],
 	promptResponse: "Later" as string | undefined,
 	prompts: 0,
+	quickPicks: 0,
 	updates: [] as string[],
+	extensions: new Map<string, unknown>(),
 }
 
 export function resetVscode(): void {
@@ -54,6 +57,7 @@ export function resetVscode(): void {
 	state.commands.clear()
 	state.information.length = 0
 	state.errors.length = 0
+	state.warnings.length = 0
 	state.logs.length = 0
 	state.foldingRanges.length = 0
 	state.codeLenses.length = 0
@@ -61,7 +65,9 @@ export function resetVscode(): void {
 	state.statusBarItems.length = 0
 	state.promptResponse = "Later"
 	state.prompts = 0
+	state.quickPicks = 0
 	state.updates.length = 0
+	state.extensions.clear()
 	workspace.isTrusted = true
 	window.activeTextEditor = undefined
 	workspace.workspaceFolders = undefined
@@ -95,6 +101,12 @@ export const commands = {
 	},
 	async executeCommand(name: string, ...args: unknown[]) {
 		return state.commands.get(name)?.(...args)
+	},
+}
+
+export const extensions = {
+	getExtension(id: string) {
+		return state.extensions.get(id)
 	},
 }
 
@@ -243,6 +255,15 @@ export const window = {
 	async showErrorMessage(message: string, ..._actions: string[]) {
 		state.errors.push(message)
 		return undefined
+	},
+	async showWarningMessage(message: string, ..._actions: string[]) {
+		state.warnings.push(message)
+		return undefined
+	},
+	async showQuickPick<T>(items: readonly T[] | Thenable<readonly T[]>, _options?: unknown) {
+		state.quickPicks++
+		void items
+		return undefined as T | undefined
 	},
 	async withProgress<T>(
 		_options: unknown,
