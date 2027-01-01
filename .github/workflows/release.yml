@@ -67,7 +67,19 @@ jobs:
               exit 1
             fi
             echo "PRE_RELEASE=" >> "$GITHUB_ENV"
-          elif [ "${tag%%-*}" = "$pkg" ] && [ "$tag" != "${tag%%-*}" ]; then
+          elif [[ "$tag" == "$pkg-"* ]]; then
+            suffix="${tag#"$pkg"-}"
+            if ! PRERELEASE_SUFFIX="$suffix" node -e '
+              const identifiers = process.env.PRERELEASE_SUFFIX.split(".")
+              const valid = identifiers.every((identifier) =>
+                /^[0-9A-Za-z-]+$/.test(identifier) &&
+                (!/^[0-9]+$/.test(identifier) || identifier === "0" || identifier[0] !== "0")
+              )
+              process.exitCode = valid ? 0 : 1
+            '; then
+              echo "Tag $GITHUB_REF_NAME has an invalid SemVer prerelease suffix: '$suffix'"
+              exit 1
+            fi
             if [ $((minor % 2)) -eq 0 ]; then
               echo "Prerelease $pkg uses an even minor; VS Code recommends odd minors for prereleases (e.g. 0.3.0) and even minors for stable releases (e.g. 0.2.0)."
               exit 1
@@ -132,6 +144,7 @@ jobs:
     concurrency:
       group: release-publish-${{ github.repository }}-${{ needs.build.outputs.package_version }}
       cancel-in-progress: false
+      queue: max
     # Publishing (and release creation) needs write access and registry
     # secrets; isolated from the build job so install/build/test code never
     # runs with them.
