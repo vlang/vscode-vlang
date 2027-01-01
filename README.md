@@ -2,7 +2,7 @@
 
 [![Version](https://img.shields.io/visual-studio-marketplace/v/vlanguage.vscode-vlang.svg)](https://marketplace.visualstudio.com/items?itemName=vlanguage.vscode-vlang)
 [![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/vlang/vscode-vlang/ci.yml?branch=master)](https://github.com/vlang/vscode-vlang/actions/)
-[![DAP verification](https://img.shields.io/github/actions/workflow/status/vlang/vscode-vlang/dap-verify.yml?branch=master&label=DAP%20verify)](https://github.com/vlang/vscode-vlang/actions/workflows/dap-verify.yml)
+[![DAP verification](https://img.shields.io/github/actions/workflow/status/vlang/vscode-vlang/ci.yml?branch=master&label=CI%20%28DAP%20verify%29)](https://github.com/vlang/vscode-vlang/actions/workflows/ci.yml?query=job%3Adap-verify)
 
 Provides [V language](https://vlang.io) support for Visual Studio Code.
 
@@ -363,8 +363,8 @@ a local VS Code test build if `CODE_EXECUTABLE` is unset. Set `VLS_BINARY` and
 `TEST_PACKAGED=1` when running `npm run test:vscode` to install and test the
 VSIX in an isolated VS Code profile.
 
-DAP live verification (`node scripts/verify-dap.mjs`) runs in CI; locally it
-requires gdb >= 13 with Python.
+DAP live verification (`node scripts/verify-dap.mjs`) runs as the `dap-verify`
+job in `.github/workflows/ci.yml`; locally it requires gdb >= 13 with Python.
 
 VSS (ui2 stylesheets) files (.vss) are supported with syntax highlighting and snippets.
 
@@ -401,7 +401,10 @@ their `target`. `sourceFileMap`, `miDebuggerServerAddress` and
 `sourceFileMap` and `setupCommands` are forwarded through the pipe (only the
 local printers script is skipped, since its path does not exist remotely),
 and the lldb formatter import is omitted for pipe sessions for the same
-reason.
+reason. A `pipeTransport` **launch** needs `remoteProgram` pointing to an
+existing executable on the remote host: the local `-g` build writes to a
+temporary path that the remote debugger cannot see, so no compilation runs
+for such launches and `cwd` defaults to `remoteProgram`'s directory.
 
 A `Debug Main` lens over `fn main` starts the same pipeline without a launch
 configuration. Panics stop in the debugger instead of exiting: debug builds trap

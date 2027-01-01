@@ -843,6 +843,10 @@
 								"description": "The V source file to debug.",
 								"default": "${file}"
 							},
+							"remoteProgram": {
+								"type": "string",
+								"description": "Path to an existing executable on the remote host for a pipeTransport launch. Required when pipeTransport is set; the V source is not compiled locally and cwd defaults to its directory."
+							},
 							"args": {
 								"type": "array",
 								"items": {
@@ -960,7 +964,7 @@
 										"type": "string"
 									}
 								},
-								"description": "Reach a remote debugger through a pipe program such as ssh. debuggerPath is the debugger executable on the remote machine and is used verbatim."
+								"description": "Reach a remote debugger through a pipe program such as ssh. debuggerPath is the debugger executable on the remote machine and is used verbatim. For launch, also set remoteProgram to an existing remote executable."
 							}
 						}
 					},

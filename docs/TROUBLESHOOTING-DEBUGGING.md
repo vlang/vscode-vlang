@@ -61,6 +61,17 @@ inherited < `envFile` entries < explicit `environment` entries.
 provider merges it into `env`). An unreadable file warns but does not
 cancel the session.
 
+## Remote launch over a pipe
+
+A `pipeTransport` launch runs the debugger on the remote host, so the local
+`-g` build's temporary binary cannot be used as `program`. Set
+`"remoteProgram"` to an existing executable on that host (with debug info
+matching the local V sources); the provider then skips the local compile and
+passes that path to the adapter, defaulting `cwd` to its directory. Without
+`remoteProgram`, the session cancels with that explanation instead of
+launching into a missing-file error. `sourceFileMap` maps the remote build
+paths back to the local V sources.
+
 ## Remote attach
 
 With the built-in adapters, `"miDebuggerServerAddress"` alone is

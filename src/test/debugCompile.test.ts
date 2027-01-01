@@ -28,6 +28,7 @@ import {
 	preflightGdb,
 	quoteCliArgument,
 	quoteRemoteShellArgument,
+	remoteLaunchProgram,
 	resolveDebuggerCommand,
 	vPrintersPath,
 	withEnvFileEntries,
@@ -606,12 +607,16 @@ describe("V debug compile", () => {
 		})
 
 		it("uses lldb-dap's hostname field for a remote attach", () => {
-			// lldb-dap reads `gdb-remote-hostname`, not `gdb-remote-host`;
-			// the old name made it connect to its localhost default.
-			assert.deepStrictEqual(lldbRemoteAttachFields("devbox:2345"), {
+			// LLVM's lldb-dap reads `gdb-remote-hostname` (ProtocolRequests.cpp,
+			// `O.mapOptional("gdb-remote-hostname", ARA.gdbRemoteHostname)` and
+			// README.md "Connect to a Debug Server on Another Machine"), defaulting
+			// to localhost. `gdb-remote-host` is ignored, so it must not be emitted.
+			const fields = lldbRemoteAttachFields("devbox:2345")
+			assert.deepStrictEqual(fields, {
 				"gdb-remote-hostname": "devbox",
 				"gdb-remote-port": 2345,
 			})
+			assert.ok(!("gdb-remote-host" in fields))
 			assert.deepStrictEqual(lldbRemoteAttachFields("devbox"), {
 				attachCommands: ["gdb-remote devbox"],
 			})
@@ -775,6 +780,24 @@ describe("V debug compile", () => {
 	})
 
 	describe("remote pipe transport", () => {
+		it("requires an explicit remote program for a remote launch", () => {
+			for (const value of [undefined, "", "   "]) {
+				const result = remoteLaunchProgram(value)
+				assert.ok("error" in result, String(value))
+				assert.match(result.error, /remoteProgram/)
+			}
+			assert.deepStrictEqual(remoteLaunchProgram("/remote/bin/app"), {
+				program: "/remote/bin/app",
+			})
+			assert.deepStrictEqual(remoteLaunchProgram("  /remote/bin/app  "), {
+				program: "/remote/bin/app",
+			})
+			// Unsubstituted VS Code variables are left for substitution.
+			assert.deepStrictEqual(remoteLaunchProgram("${env:REMOTE_APP}"), {
+				program: "${env:REMOTE_APP}",
+			})
+		})
+
 		it("passes the remote debugger path through verbatim", () => {
 			// The remote gdb may live at a different path than the local one,
 			// so it must not be resolved against the local PATH.
@@ -913,6 +936,17 @@ describe("V debug compile", () => {
 			)
 			assert.match(source, /#ifdef __linux__[\s\S]*?#include <sys\/prctl\.h>[\s\S]*?#endif/)
 			assert.match(source, /#ifdef __linux__[\s\S]*?prctl\(PR_SET_PTRACER[\s\S]*?#endif/)
+		})
+
+		it("points the DAP verification badge at the ci.yml workflow", () => {
+			// `dap-verify` is a job in .github/workflows/ci.yml; there is no
+			// dap-verify.yml workflow file for shields.io or GitHub to resolve.
+			const readme = fs.readFileSync(path.join(__dirname, "..", "..", "README.md"), "utf8")
+			const badge = readme.match(/\[!\[DAP verification\]\(([^)]+)\)\]\(([^)]+)\)/)
+			assert.ok(badge, "DAP verification badge is missing")
+			assert.match(badge[1]!, /\/ci\.yml/)
+			assert.match(badge[2]!, /\/ci\.yml\?query=job%3Adap-verify/)
+			assert.doesNotMatch(readme, /dap-verify\.yml/)
 		})
 	})
 })

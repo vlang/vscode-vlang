@@ -1,4 +1,7 @@
 import * as assert from "assert"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import { beforeEach, describe, it } from "node:test"
 import type * as vscode from "vscode"
 import { selectAdapter, VDebugConfigurationProvider } from "../debugger"
@@ -215,4 +218,133 @@ describe("V debug configuration provider", () => {
 			assert.match(state.errors[0] ?? "", /miDebuggerServerAddress/, configured)
 		}
 	})
+
+	it("rejects a remote pipe launch without remoteProgram before compiling", async () => {
+		// The debugger runs on the remote host of the pipe, so the freshly
+		// compiled local temp binary does not exist there. Fail early with
+		// an actionable message instead of handing over a local path.
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, {
+			type: "v",
+			request: "launch",
+			name: "Remote launch",
+			program: "/workspace/main.v",
+			pipeTransport,
+		})
+		assert.strictEqual(resolved, undefined)
+		assert.match(state.errors[0] ?? "", /remoteProgram/)
+	})
+
+	it("uses remoteProgram as the executable for a remote pipe launch", async () => {
+		// With an explicit path to an existing remote executable, no local
+		// compilation is needed and the remote path reaches the adapter.
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, {
+			type: "v",
+			request: "launch",
+			name: "Remote launch",
+			program: "/workspace/main.v",
+			remoteProgram: "/remote/bin/app",
+			pipeTransport,
+		})
+		assert.ok(resolved)
+		assert.strictEqual(resolved.program, "/remote/bin/app")
+		assert.strictEqual(resolved.cwd, "/remote/bin")
+		assert.deepStrictEqual(state.errors, [])
+	})
+
+	it("uses remoteProgram for a cppdbg remote pipe launch too", async () => {
+		setSetting("v.debug.adapter", "cppdbg")
+		state.extensions.set("ms-vscode.cpptools", {})
+		const provider = new VDebugConfigurationProvider()
+		const resolved = await provider.resolveDebugConfiguration(undefined, {
+			type: "v",
+			request: "launch",
+			name: "Remote launch",
+			program: "/workspace/main.v",
+			remoteProgram: "/remote/bin/app",
+			miDebuggerPath: process.execPath,
+			pipeTransport,
+		})
+		assert.ok(resolved)
+		assert.strictEqual(resolved.type, "cppdbg")
+		assert.strictEqual(resolved.program, "/remote/bin/app")
+		assert.deepStrictEqual(state.errors, [])
+	})
+
+	it("still compiles locally for a launch without pipeTransport", async () => {
+		// A remoteProgram setting must not change the local path: local
+		// launches keep compiling to a fresh temporary binary.
+		const fakeV = createFakeVCompiler()
+		setSetting("v.executablePath", fakeV.path)
+		setSetting("v.debug.adapter", "cppdbg")
+		state.extensions.set("ms-vscode.cpptools", {})
+		const provider = new VDebugConfigurationProvider()
+		let binary: string | undefined
+		try {
+			const resolved = await provider.resolveDebugConfiguration(undefined, {
+				type: "v",
+				request: "launch",
+				name: "Local launch",
+				program: "/workspace/main.v",
+				cwd: process.cwd(),
+				remoteProgram: "/remote/bin/app",
+				miDebuggerPath: process.execPath,
+			})
+			assert.ok(resolved)
+			assert.notStrictEqual(resolved.program, "/remote/bin/app")
+			assert.strictEqual(path.dirname(resolved.program), os.tmpdir())
+			assert.match(path.basename(resolved.program), /^v-debug-.*-main/)
+			assert.ok(fs.existsSync(resolved.program))
+			binary = resolved.program
+			assert.deepStrictEqual(state.errors, [])
+		} finally {
+			if (binary) {
+				fs.rmSync(binary, { force: true })
+			}
+			fs.rmSync(fakeV.dir, { recursive: true, force: true })
+		}
+	})
 })
+
+/** A tiny stand-in for `v` that only creates the `-o` output file. */
+function createFakeVCompiler(): { dir: string; path: string } {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v-debug-test-"))
+	if (process.platform === "win32") {
+		const script = path.join(dir, "fake-v.cmd")
+		fs.writeFileSync(
+			script,
+			[
+				"@echo off",
+				":loop",
+				'if "%~1"=="" exit /b 0',
+				'if /i not "%~1"=="-o" goto next',
+				'echo fake > "%~2"',
+				"exit /b 0",
+				":next",
+				"shift",
+				"goto loop",
+				"",
+			].join("\r\n"),
+		)
+		return { dir, path: script }
+	}
+	const script = path.join(dir, "fake-v")
+	fs.writeFileSync(
+		script,
+		[
+			"#!/bin/sh",
+			'while [ "$#" -gt 0 ]; do',
+			'  if [ "$1" = "-o" ]; then',
+			'    printf fake > "$2"',
+			"    exit 0",
+			"  fi",
+			"  shift",
+			"done",
+			"exit 0",
+			"",
+		].join("\n"),
+		{ mode: 0o755 },
+	)
+	return { dir, path: script }
+}

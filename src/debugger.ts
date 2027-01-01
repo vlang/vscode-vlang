@@ -26,6 +26,7 @@ import {
 	preflightGdb,
 	pipeTransportArgs,
 	quoteCliArgument,
+	remoteLaunchProgram,
 	resolveDebuggerCommand,
 	vPrintersPath,
 	type CppdbgEnvironmentEntry,
@@ -53,6 +54,7 @@ const compileTimeoutMs = 60_000
  */
 export interface VDebugConfiguration extends vscode.DebugConfiguration {
 	program: string
+	remoteProgram?: string
 	args?: string[]
 	stopAtEntry?: boolean
 	cwd?: string
@@ -376,10 +378,23 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 			.getConfiguration("v")
 			.get("debug.usePrettyPrinters", true)
 		const vCommand = vCommandForProgram(vConfiguration.program, workspaceFolder)
+		// A remote pipe runs the debugger on another host: compiling locally
+		// would hand it a temporary path that does not exist there. Require an
+		// explicit remote executable and skip the compile for such launches.
+		let remoteBinary: string | undefined
+		if (vConfiguration.request === "launch" && pipeMode) {
+			const remote = remoteLaunchProgram(vConfiguration.remoteProgram)
+			if ("error" in remote) {
+				void vscode.window.showErrorMessage(remote.error)
+				return undefined
+			}
+			remoteBinary = remote.program
+		}
 		const cwd =
 			vConfiguration.cwd ||
-			workspaceFolder?.uri.fsPath ||
-			path.dirname(vConfiguration.program)
+			(remoteBinary
+				? path.dirname(remoteBinary)
+				: workspaceFolder?.uri.fsPath || path.dirname(vConfiguration.program))
 		if (vConfiguration.request === "attach") {
 			// Read `coreFile` and the remote target before the picker: the
 			// attach schema defaults `processId` to `${command:v.pickProcess}`,
@@ -541,19 +556,21 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 				const controller = new AbortController()
 				const cancellation = token.onCancellationRequested(() => controller.abort())
 				try {
-					const binary = await compileForDebug(
-						vCommand,
-						vConfiguration.program,
-						cwd,
-						controller.signal,
-					)
+					const program =
+						remoteBinary ??
+						(await compileForDebug(
+							vCommand,
+							vConfiguration.program,
+							cwd,
+							controller.signal,
+						))
 					if (token.isCancellationRequested) {
 						return undefined
 					}
 					if (adapter === "cppdbg") {
 						return cppdbgLaunchConfig({
 							name: configuration.name,
-							binary,
+							binary: program,
 							args: vConfiguration.args ?? [],
 							cwd,
 							stopAtEntry: vConfiguration.stopAtEntry ?? false,
@@ -592,7 +609,7 @@ export class VDebugConfigurationProvider implements vscode.DebugConfigurationPro
 						...configuration,
 						type: "v",
 						request: "launch",
-						program: binary,
+						program,
 						args: vConfiguration.args ?? [],
 						cwd,
 						miDebuggerPath: debuggerPath,

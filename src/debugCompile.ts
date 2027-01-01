@@ -27,6 +27,28 @@ export function debugBinaryPath(
 	return path.join(os.tmpdir(), platform === "win32" ? `${name}.exe` : name)
 }
 
+/** Resolve the executable a remote `pipeTransport` launch hands to the debugger.
+ *
+ * A `pipeTransport` debugger runs on the remote host, so the local temporary
+ * binary produced by `compileForDebug` generally does not exist there. Remote
+ * launches therefore require an explicit `remoteProgram` naming an executable
+ * that already exists on the remote host; with none configured, cancel with an
+ * actionable message rather than launching into a guaranteed missing-file
+ * failure. Variables in `remoteProgram` are left for VS Code to substitute
+ * between the two configuration hooks.
+ */
+export function remoteLaunchProgram(
+	remoteProgram: string | undefined,
+): { program: string } | { error: string } {
+	const value = (remoteProgram ?? "").trim()
+	if (!value) {
+		return {
+			error: "Cannot debug: pipeTransport requires remoteProgram (path to an existing executable on the remote host); the locally compiled temporary binary does not exist on the remote debugger.",
+		}
+	}
+	return { program: value }
+}
+
 /** The arguments for compiling a program for debugging.
  *
  * `-g` is the debug info that lets a breakpoint in V source resolve to a location
@@ -573,17 +595,12 @@ export function shouldSkipProcessPicker(input: {
 	return Boolean((input.coreFile ?? "").trim() || (input.target ?? "").trim())
 }
 
-/** The DAP fields a built-in attach session needs.
+/** Translate a remote target into lldb-dap's attach fields.
  *
- * GDB DAP (and lldb-dap) attach takes `pid` for a live process, `target`
- * for a remote target, or `coreFile` for a post-mortem — never the
- * `processId` string the `cppdbg` adapter accepts. A PID that is not a
- * positive integer, or an attach with neither a PID, a target, nor a core
- * file, is a configuration error surfaced before any session starts. When
- * a remote target or a core file is set it wins over a PID: GDB documents
- * attach as trying `pid`, then `target`, then `coreFile` (first one found is
- * used), so sending both would attach locally and silently ignore the
- * remote or dump the user asked for.
+ * lldb-dap recognizes `gdb-remote-hostname` and `gdb-remote-port` (LLVM
+ * `lldb/tools/lldb-dap/Protocol/ProtocolRequests.cpp`, default hostname
+ * `localhost`), not `gdb-remote-host`. An address without a numeric port
+ * goes through `attachCommands` as `gdb-remote <target>` instead.
  */
 export function lldbRemoteAttachFields(target: string): Record<string, unknown> {
 	const trimmed = target.trim()
@@ -598,6 +615,18 @@ export function lldbRemoteAttachFields(target: string): Record<string, unknown> 
 	return { attachCommands: [`gdb-remote ${trimmed}`] }
 }
 
+/** The DAP fields a built-in attach session needs.
+ *
+ * GDB DAP (and lldb-dap) attach takes `pid` for a live process, `target`
+ * for a remote target, or `coreFile` for a post-mortem — never the
+ * `processId` string the `cppdbg` adapter accepts. A PID that is not a
+ * positive integer, or an attach with neither a PID, a target, nor a core
+ * file, is a configuration error surfaced before any session starts. When
+ * a remote target or a core file is set it wins over a PID: GDB documents
+ * attach as trying `pid`, then `target`, then `coreFile` (first one found is
+ * used), so sending both would attach locally and silently ignore the
+ * remote or dump the user asked for.
+ */
 export function dapAttachFields(input: {
 	processId?: string
 	coreFile?: string
