@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import * as vscode from "vscode"
@@ -71,20 +72,28 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	}, "previous V tasks to finish")
 	// Even after taskExecutions empties, VS Code may still be tearing down the
 	// previous terminal on macOS. A brief settle avoids attributing the tail of
-	// that teardown to the next task.
-	await new Promise((resolve) => setTimeout(resolve, 1000))
-	async function runOnce(): Promise<number | undefined> {
+	// that teardown to the next task. Other hosts do not need the fixed delay.
+	const isMacOS = process.platform === "darwin"
+	if (isMacOS) await new Promise((resolve) => setTimeout(resolve, 1000))
+	async function runOnce(): Promise<{
+		exitCode: number | undefined
+		taskDetails: string[]
+	}> {
 		let startListener: vscode.Disposable | undefined
 		let endListener: vscode.Disposable | undefined
 		let timer: NodeJS.Timeout | undefined
 		const started = new Set<vscode.TaskExecution>()
+		const taskDetails: string[] = []
 		const done = new Promise<number | undefined>((resolve, reject) => {
 			timer = setTimeout(
 				() => reject(new Error(`Timed out waiting for ${command} task`)),
 				90_000,
 			)
 			startListener = vscode.tasks.onDidStartTask((event) => {
-				if (event.execution.task.definition.type === "v") started.add(event.execution)
+				if (event.execution.task.definition.type === "v") {
+					started.add(event.execution)
+					if (event.execution.task.detail) taskDetails.push(event.execution.task.detail)
+				}
 			})
 			endListener = vscode.tasks.onDidEndTaskProcess((event) => {
 				if (event.execution.task.definition.type !== "v") return
@@ -98,7 +107,8 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 		})
 		try {
 			await vscode.commands.executeCommand(command, ...args)
-			return await done
+			const exitCode = await done
+			return { exitCode, taskDetails }
 		} finally {
 			startListener?.dispose()
 			endListener?.dispose()
@@ -108,21 +118,43 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	// The macOS toolchain step is flaky on hosted runners: the same pinned V
 	// passed the fixture host once (run 43699267360) and fails it on reruns
 	// with identical code, failing `v run .` with exit 1 while `v build .`
-	// and a single-file `v run` both succeed. Retry once so a transient
-	// failure still leaves both attempts in the log instead of going green
-	// silently or failing on a single flake.
+	// and a single-file `v run` both succeed. Retry on macOS so a transient
+	// failure leaves every attempt in the log instead of failing on one flake.
 	// Only the macOS `v run` invocation is known to be flaky (see comment
-	// above); scope retries to it so unrelated intermittent failures still
-	// fail CI instead of being masked by a retry. `v.run` is an alias that
-	// executes `vls.run` (commands.ts), so both commands run the same task
-	// and both need the retry - the macOS hosts fail on `vls.run`.
-	const maxAttempts = command === "v.run" || command === "vls.run" ? 2 : 1
+	// above); scope retries and the settle delay to macOS so unrelated
+	// intermittent failures still fail CI instead of being masked. `v.run` is
+	// an alias that executes `vls.run` (commands.ts), so both commands run the
+	// same task and both need the retry.
+	const maxAttempts = isMacOS && (command === "v.run" || command === "vls.run") ? 3 : 1
 	let last: number | undefined
+	let details: string[] = []
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		last = await runOnce()
+		const result = await runOnce()
+		last = result.exitCode
+		details = result.taskDetails
 		console.log(`Task ${command} attempt ${attempt} exit=${last}`)
 		if (last === 0 || last === undefined) return last
 		if (attempt < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 2000))
+	}
+	// VS Code task terminals do not expose their output to the extension API,
+	// so re-run the exact failing command directly to capture the compiler
+	// diagnostics in the CI log. This is best-effort and never changes the
+	// test's outcome.
+	for (const detail of details) {
+		try {
+			const [binary, ...binaryArgs] = detail.split(" ").filter(Boolean)
+			if (!binary) continue
+			const probe = spawnSync(binary, binaryArgs, {
+				cwd: process.env.TEST_WORKSPACE,
+				encoding: "utf8",
+				timeout: 90_000,
+			})
+			console.log(
+				`Direct diagnostic for ${command} (${detail}): status=${probe.status ?? "null"}\n${probe.stdout ?? ""}${probe.stderr ?? ""}`,
+			)
+		} catch (error) {
+			console.log(`Direct diagnostic for ${command} failed: ${String(error)}`)
+		}
 	}
 	return last
 }

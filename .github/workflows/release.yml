@@ -153,6 +153,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+      # Marketplace Trusted Publishing uses an OIDC token; only this isolated
+      # publish job receives it, never the build/test job.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -200,11 +203,16 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
-      # This branch keeps the PAT-based publishing that also covers Open VSX
-      # and prereleases; upstream's separate OIDC `marketplace` job would
-      # publish the same VSIX a second time.
+      # Prefer Marketplace Trusted Publishing (OIDC) as on master, so a tag
+      # push works without a personal access token; fall back to VSCE_PAT only
+      # when a maintainer has configured that secret.
       - name: Publish to Visual Studio Marketplace
-        run: npx --no-install vsce publish --packagePath ./*.vsix --skip-duplicate
+        run: |
+          if [ -n "${VSCE_PAT:-}" ]; then
+            npx --no-install vsce publish --packagePath ./*.vsix --skip-duplicate
+          else
+            npx --no-install vsce publish --oidc --packagePath ./*.vsix --skip-duplicate
+          fi
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
       - name: Publish to Open VSX
