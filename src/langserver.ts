@@ -16,6 +16,8 @@ import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
 import type { ToolName } from "./toolInstallation"
 import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
+import { handleVlsNavigationCommand } from "./vlsNavigation"
+import { mergeVlsSettings, newVlsSettingsOverrides } from "./vlsSettings"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
 	return migratedSetting(
@@ -48,13 +50,18 @@ function migratedArraySetting(
 	key: string,
 	aliasSection: string,
 	aliasKey: string,
-	folder?: vscode.Uri,
 ): string[] {
-	return migratedSetting(section, key, aliasSection, aliasKey, [] as string[], folder)
+	return migratedSetting(section, key, aliasSection, aliasKey, [] as string[])
 }
 
 async function sendSettings(client: LanguageClient): Promise<void> {
-	const folder = vscode.workspace.workspaceFolders?.[0]?.uri
+	// VLS also reads the native `vls` section through workspace/configuration.
+	// Include it in our snapshot so a later didChangeConfiguration cannot clear
+	// values the user set there; the extension's own `v.vls` keys win.
+	const features = mergeVlsSettings(
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls")),
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls")),
+	)
 	const inlayHints = {
 		enabled: featureEnabled("inlayHints.enabled"),
 		variableTypes: migratedSetting(
@@ -63,7 +70,6 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 			"vls",
 			"inlayHints.variableTypes",
 			true,
-			folder,
 		),
 		parameterNames: migratedSetting(
 			"v.vls",
@@ -71,32 +77,30 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 			"vls",
 			"inlayHints.parameterNames",
 			true,
-			folder,
 		),
 	}
 	await client.sendNotification("workspace/didChangeConfiguration", {
 		settings: {
 			vls: {
+				...features,
 				inlayHints,
 				diagnostics: { enabled: featureEnabled("diagnostics") },
-				defines: migratedArraySetting("v.vls", "defines", "vls", "defines", folder),
+				defines: migratedArraySetting("v.vls", "defines", "vls", "defines"),
 				coverageDirectory: migratedSetting(
 					"v.vls",
 					"coverageDirectory",
 					"vls",
 					"coverageDirectory",
 					"",
-					folder,
 				),
 			},
-			defines: migratedArraySetting("v.vls", "defines", "vls", "defines", folder),
+			defines: migratedArraySetting("v.vls", "defines", "vls", "defines"),
 			coverageDirectory: migratedSetting(
 				"v.vls",
 				"coverageDirectory",
 				"vls",
 				"coverageDirectory",
 				"",
-				folder,
 			),
 		},
 	})
@@ -326,7 +330,13 @@ export class VlsManager implements vscode.Disposable {
 						await runCodeLensCommand(name, commandArgs, this.tasks)
 						return undefined
 					}
-					return (await next(name, commandArgs)) as unknown
+					// vls.generateTest is a server-side lens: forward it unchanged.
+					return await handleVlsNavigationCommand(
+						name,
+						commandArgs,
+						(command, args) => next(command, args) as Promise<unknown>,
+						nextClient.protocol2CodeConverter,
+					)
 				},
 			},
 		}

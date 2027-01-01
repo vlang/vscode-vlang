@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import * as vscode from "vscode"
@@ -55,19 +56,62 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 	assert.equal(currentVlsSettings(serverEvents())?.pid, pid)
 }
 
+/** Split a quoted `task.detail` command line back into argv tokens. */
+function splitCommandLine(line: string): string[] {
+	const tokens: string[] = []
+	let current = ""
+	let quoted = false
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i]!
+		if (ch === "\\" && (line[i + 1] === '"' || line[i + 1] === "\\")) {
+			current += line[++i]
+		} else if (ch === '"') {
+			quoted = !quoted
+		} else if (!quoted && /\s/.test(ch)) {
+			if (current) tokens.push(current)
+			current = ""
+		} else {
+			current += ch
+		}
+	}
+	if (current) tokens.push(current)
+	return tokens
+}
+
 async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
-	async function runOnce(): Promise<number | undefined> {
+	// Previous V tasks must have fully ended before starting a new one.
+	// Otherwise a stale onDidEndTaskProcess from the previous task can be
+	// captured by the next taskExit, attributing the wrong exit code.
+	// macOS cleans up task terminals slower than Linux, making the race visible there.
+	// The new execution is captured via onDidStartTask and only its own end
+	// event is accepted by identity, so a stale pending end from a previous
+	// task (already gone from taskExecutions) can never match.
+	await waitFor(async () => {
+		const running = vscode.tasks.taskExecutions.filter(
+			(execution) => execution.task.definition.type === "v",
+		)
+		return running.length === 0 ? true : undefined
+	}, "previous V tasks to finish")
+	if (process.platform === "darwin") await closeTaskTerminals()
+	async function runOnce(): Promise<{
+		exitCode: number | undefined
+		taskDetails: string[]
+	}> {
 		let startListener: vscode.Disposable | undefined
 		let endListener: vscode.Disposable | undefined
 		let timer: NodeJS.Timeout | undefined
 		const started = new Set<vscode.TaskExecution>()
+		const taskDetails: string[] = []
 		const done = new Promise<number | undefined>((resolve, reject) => {
 			timer = setTimeout(
 				() => reject(new Error(`Timed out waiting for ${command} task`)),
-				60_000,
+				90_000,
 			)
 			startListener = vscode.tasks.onDidStartTask((event) => {
-				if (event.execution.task.definition.type === "v") started.add(event.execution)
+				if (event.execution.task.definition.type === "v") {
+					started.add(event.execution)
+					if (event.execution.task.detail) taskDetails.push(event.execution.task.detail)
+				}
 			})
 			endListener = vscode.tasks.onDidEndTaskProcess((event) => {
 				if (event.execution.task.definition.type !== "v") return
@@ -75,36 +119,44 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 				// version resolved on any V task end, so a delayed end from the prior
 				// step could be mistaken for the current command on slower hosts.
 				if (!started.has(event.execution)) return
+				console.log(`Task ${command} exited with code ${event.exitCode}`)
 				resolve(event.exitCode)
 			})
 		})
 		try {
 			await vscode.commands.executeCommand(command, ...args)
-			return await done
+			const exitCode = await done
+			return { exitCode, taskDetails }
 		} finally {
 			startListener?.dispose()
 			endListener?.dispose()
 			if (timer) clearTimeout(timer)
 		}
 	}
-	// The macOS toolchain step is flaky on hosted runners: the same pinned V
-	// passed the fixture host once (run 43699267360) and fails it on reruns
-	// with identical code, failing `v run .` with exit 1 while `v build .`
-	// and a single-file `v run` both succeed. Retry once so a transient
-	// failure still leaves both attempts in the log instead of going green
-	// silently or failing on a single flake.
-	// Only the macOS `v run .` invocation is known to be flaky (see comment
-	// above); scope retries to it so unrelated intermittent failures still
-	// fail CI instead of being masked by a retry.
-	const maxAttempts = command === "v.run" ? 2 : 1
-	let last: number | undefined
-	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		last = await runOnce()
-		console.log(`Task ${command} attempt ${attempt} exit=${last}`)
-		if (last === 0 || last === undefined) return last
-		if (attempt < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 2000))
+	const result = await runOnce()
+	const exitCode = result.exitCode
+	if (exitCode === 0 || exitCode === undefined) return exitCode
+	// VS Code task terminals do not expose their output to the extension API,
+	// so re-run the exact failing command directly to capture the compiler
+	// diagnostics in the CI log. This is best-effort and never changes the
+	// test's outcome.
+	for (const detail of result.taskDetails) {
+		try {
+			const [binary, ...binaryArgs] = splitCommandLine(detail)
+			if (!binary) continue
+			const probe = spawnSync(binary, binaryArgs, {
+				cwd: process.env.TEST_WORKSPACE,
+				encoding: "utf8",
+				timeout: 90_000,
+			})
+			console.log(
+				`Direct diagnostic for ${command} (${detail}): status=${probe.status ?? "null"}\n${probe.stdout ?? ""}${probe.stderr ?? ""}`,
+			)
+		} catch (error) {
+			console.log(`Direct diagnostic for ${command} failed: ${String(error)}`)
+		}
 	}
-	return last
+	return exitCode
 }
 
 async function runCurrentVlsFeatureChecks(workspace: string): Promise<void> {
@@ -645,4 +697,20 @@ export async function run(): Promise<void> {
 	await assertVlsReady(restored.pid, main)
 	assertVlsStartupConfiguration(serverEvents())
 	console.log("VLS configuration was sent once per initialized server without racing shutdown")
+}
+
+async function closeTaskTerminals(): Promise<void> {
+	const terminals = [...vscode.window.terminals]
+	if (terminals.length === 0) return
+	const pending = new Set(terminals)
+	const listener = vscode.window.onDidCloseTerminal((terminal) => pending.delete(terminal))
+	try {
+		for (const terminal of terminals) terminal.dispose()
+		await waitFor(
+			() => (pending.size === 0 ? true : undefined),
+			"previous task terminals to close",
+		)
+	} finally {
+		listener.dispose()
+	}
 }

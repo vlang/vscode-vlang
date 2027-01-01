@@ -10,7 +10,13 @@ import { requiresServerRestart, type SettingChange } from "../serverRestart"
  */
 function changeOf(...changed: string[]): SettingChange {
 	return {
-		affectsConfiguration: (section) => changed.includes(section),
+		affectsConfiguration: (section) =>
+			changed.some(
+				(setting) =>
+					setting === section ||
+					setting.startsWith(`${section}.`) ||
+					section.startsWith(`${setting}.`),
+			),
 	}
 }
 
@@ -33,12 +39,37 @@ describe("server restart settings", () => {
 		}
 	})
 
+	it("restarts when provider-cached feature settings change", () => {
+		for (const setting of [
+			"v.vls.semanticTokens",
+			"v.vls.codeLens.run",
+			"v.vls.presentation.referenceLenses",
+			"vls.semanticTokens",
+			"vls.codeLens.enabled",
+			"vls.presentation.referenceLenses",
+		]) {
+			assert.equal(
+				requiresServerRestart(changeOf(setting)),
+				true,
+				`a change to ${setting} must refresh its provider`,
+			)
+		}
+	})
+
 	it("leaves the live-pushed feature toggles to the settings notification", () => {
 		for (const setting of [
 			"v.vls.diagnostics",
 			"v.vls.inlayHints.enabled",
+			"v.vls.ownership",
+			"v.vls.inspections.unusedVariable",
+			"v.vls.callHierarchy.incoming",
+			"v.vls.codeActions.makePublic",
 			"vls.diagnostics.enabled",
 			"vls.inlayHints.enabled",
+			"vls.ownership",
+			"vls.inspections.unusedVariable",
+			"vls.callHierarchy.incoming",
+			"vls.codeActions.makePublic",
 		]) {
 			assert.equal(
 				requiresServerRestart(changeOf(setting)),

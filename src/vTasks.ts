@@ -38,6 +38,11 @@ function terminalText(value: string): string {
 	return value.replace(/\r?\n/g, "\r\n")
 }
 
+/** Quote a command token in `task.detail` so paths with spaces stay parseable. */
+function quoteTaskArg(arg: string): string {
+	return /[\s"]/.test(arg) ? `"${arg.replace(/["\\]/g, "\\$&")}"` : arg
+}
+
 function displayProcessArgument(value: string): string {
 	return /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : JSON.stringify(value)
 }
@@ -222,7 +227,7 @@ function createVTask(
 			: new vscode.ProcessExecution(command, args, { cwd: target.cwd }),
 		["$vls"],
 	)
-	task.detail = `${command} ${args.join(" ")}`
+	task.detail = [command, ...args].map(quoteTaskArg).join(" ")
 	task.presentationOptions = {
 		clear: true,
 		echo: true,
@@ -444,7 +449,14 @@ export class VTaskManager implements vscode.Disposable {
 				void showMissingVCompiler(folder)
 				return undefined
 			}
-			this.activeExecutions.get(executionKey)?.terminate()
+			const previous = this.activeExecutions.get(executionKey)
+			// Only terminate a previous execution that is still running. The test
+			// harness resolves on onDidEndTaskProcess, which fires before
+			// onDidEndTask clears this map, so an already-finished execution can
+			// still be present here. Terminating it logs "Task to terminate not
+			// found" and, on macOS, races the next task's terminal teardown.
+			if (previous && vscode.tasks.taskExecutions.includes(previous)) previous.terminate()
+			else if (previous) this.activeExecutions.delete(executionKey)
 			const execution = await vscode.tasks.executeTask(task)
 			if (this.disposed) {
 				execution.terminate()
@@ -491,6 +503,12 @@ export function registerVTasks(context: vscode.ExtensionContext): VTaskManager {
 		vscode.commands.registerCommand("vls.vet", () => runPaletteTask("vet", manager)),
 		vscode.commands.registerCommand("vls.fmt", () => runPaletteTask("fmt", manager)),
 		vscode.commands.registerCommand("vls.coverage.clear", () => coverage.clear()),
+		// The process ends before onDidEndTask fires. Clearing the execution here
+		// keeps a finished task from being terminated when the next task with
+		// the same key starts, which races the terminal teardown on macOS.
+		vscode.tasks.onDidEndTaskProcess((event) => {
+			manager.endExecution(event.execution)
+		}),
 		vscode.tasks.onDidEndTask((event) => {
 			manager.endExecution(event.execution)
 		}),
