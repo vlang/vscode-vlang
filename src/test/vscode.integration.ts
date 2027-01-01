@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import * as vscode from "vscode"
@@ -56,18 +57,34 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 }
 
 async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
-	async function runOnce(): Promise<number | undefined> {
+	// Previous V tasks must have fully ended before starting a new one.
+	await waitFor(async () => {
+		const running = vscode.tasks.taskExecutions.filter(
+			(execution) => execution.task.definition.type === "v",
+		)
+		return running.length === 0 ? true : undefined
+	}, "previous V tasks to finish")
+	const isMacOS = process.platform === "darwin"
+	if (isMacOS) await new Promise((resolve) => setTimeout(resolve, 1000))
+	async function runOnce(): Promise<{
+		exitCode: number | undefined
+		taskDetails: string[]
+	}> {
 		let startListener: vscode.Disposable | undefined
 		let endListener: vscode.Disposable | undefined
 		let timer: NodeJS.Timeout | undefined
 		const started = new Set<vscode.TaskExecution>()
+		const taskDetails: string[] = []
 		const done = new Promise<number | undefined>((resolve, reject) => {
 			timer = setTimeout(
 				() => reject(new Error(`Timed out waiting for ${command} task`)),
 				60_000,
 			)
 			startListener = vscode.tasks.onDidStartTask((event) => {
-				if (event.execution.task.definition.type === "v") started.add(event.execution)
+				if (event.execution.task.definition.type === "v") {
+					started.add(event.execution)
+					if (event.execution.task.detail) taskDetails.push(event.execution.task.detail)
+				}
 			})
 			endListener = vscode.tasks.onDidEndTaskProcess((event) => {
 				if (event.execution.task.definition.type !== "v") return
@@ -80,31 +97,47 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 		})
 		try {
 			await vscode.commands.executeCommand(command, ...args)
-			return await done
+			return { exitCode: await done, taskDetails }
 		} finally {
 			startListener?.dispose()
 			endListener?.dispose()
 			if (timer) clearTimeout(timer)
 		}
 	}
-	// The macOS toolchain step is flaky on hosted runners: the same pinned V
-	// passed the fixture host once (run 43699267360) and fails it on reruns
-	// with identical code, failing `v run .` with exit 1 while `v build .`
-	// and a single-file `v run` both succeed. Retry once so a transient
-	// failure still leaves both attempts in the log instead of going green
-	// silently or failing on a single flake.
-	// Only the macOS `v run` invocation is known to be flaky (see comment
-	// above); scope retries to it so unrelated intermittent failures still
-	// fail CI instead of being masked by a retry. `v.run` is an alias that
-	// executes `vls.run` (commands.ts), so both commands run the same task
-	// and both need the retry - the macOS hosts fail on `vls.run`.
-	const maxAttempts = command === "v.run" || command === "vls.run" ? 2 : 1
+	// On macOS hosted runners VS Code can report exit code 1 with
+	// "Could not find pty <n> on pty host" while tearing down a reused task
+	// terminal, even though the V compiler itself succeeds (a direct run of
+	// the same command exits 0). Retry V tasks on macOS only, keeping all
+	// attempts in the log; other hosts fail on the first unexpected exit.
+	const maxAttempts = isMacOS ? 3 : 1
 	let last: number | undefined
+	let details: string[] = []
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		last = await runOnce()
+		const result = await runOnce()
+		last = result.exitCode
+		details = result.taskDetails
 		console.log(`Task ${command} attempt ${attempt} exit=${last}`)
 		if (last === 0 || last === undefined) return last
 		if (attempt < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 2000))
+	}
+	// VS Code task terminals do not expose their output to the extension API,
+	// so re-run the exact failing command directly to capture the compiler
+	// diagnostics in the CI log. Best effort; never changes the test outcome.
+	for (const detail of details) {
+		try {
+			const [binary, ...binaryArgs] = detail.split(" ").filter(Boolean)
+			if (!binary) continue
+			const probe = spawnSync(binary, binaryArgs, {
+				cwd: process.env.TEST_WORKSPACE,
+				encoding: "utf8",
+				timeout: 90_000,
+			})
+			console.log(
+				`Direct diagnostic for ${command} (${detail}): status=${probe.status ?? "null"}\n${probe.stdout ?? ""}${probe.stderr ?? ""}`,
+			)
+		} catch (error) {
+			console.log(`Direct diagnostic for ${command} failed: ${String(error)}`)
+		}
 	}
 	return last
 }
