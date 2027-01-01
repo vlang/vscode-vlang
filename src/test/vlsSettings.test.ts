@@ -1,8 +1,28 @@
 import * as assert from "assert"
+import * as fs from "node:fs"
+import * as path from "node:path"
 import { describe, it } from "node:test"
 import { mergeVlsSettings, newVlsSettingsOverrides } from "../vlsSettings"
 import { resetVscode, setSetting } from "./fixtures/vscode"
 import * as vscode from "vscode"
+
+const resourceScopedSettings = [
+	"v.vls.ownership",
+	"v.vls.semanticTokens",
+	"v.vls.callHierarchy",
+	"v.vls.codeLens",
+	"v.vls.presentation",
+	"v.vls.inspections",
+	"v.vls.codeActions",
+] as const
+
+type PackageSettings = {
+	contributes: {
+		configuration: {
+			properties: Record<string, { scope?: string }>
+		}
+	}
+}
 
 function config(): vscode.WorkspaceConfiguration {
 	return vscode.workspace.getConfiguration("v.vls")
@@ -12,6 +32,16 @@ describe("VLS feature settings", () => {
 	it("sends nothing when nothing is explicitly configured", () => {
 		resetVscode()
 		assert.deepStrictEqual(newVlsSettingsOverrides(config()), {})
+	})
+
+	it("declares VLS feature settings as resource-scoped", () => {
+		const manifest = JSON.parse(
+			fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
+		) as PackageSettings
+		const properties = manifest.contributes.configuration.properties
+		for (const setting of resourceScopedSettings) {
+			assert.equal(properties[setting]?.scope, "resource", setting)
+		}
 	})
 
 	it("forwards the new scalar switches", () => {

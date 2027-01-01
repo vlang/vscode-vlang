@@ -25,7 +25,7 @@ const converter: LocationConverter = {
 }
 
 describe("VLS navigation lenses", () => {
-	it("recognises every command VLS advertises", () => {
+	it("recognises every location-returning navigation command handled here", () => {
 		for (const command of vlsNavigationCommands) {
 			assert.ok(isVlsNavigationCommand(command), command)
 		}

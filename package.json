@@ -230,6 +230,7 @@
 				"v.vls.ownership": {
 					"type": "boolean",
 					"default": false,
+					"scope": "resource",
 					"description": "Enable opt-in ownership checking from VLS."
 				},
 				"v.vls.semanticTokens": {
@@ -240,11 +241,13 @@
 						"none"
 					],
 					"default": "full",
+					"scope": "resource",
 					"description": "Semantic token mode offered by VLS: full, syntax, or none."
 				},
 				"v.vls.callHierarchy": {
 					"type": "object",
 					"default": {},
+					"scope": "resource",
 					"properties": {
 						"incoming": {
 							"type": "boolean",
@@ -260,6 +263,7 @@
 				"v.vls.codeLens": {
 					"type": "object",
 					"default": {},
+					"scope": "resource",
 					"properties": {
 						"enabled": {
 							"type": "boolean",
@@ -279,6 +283,7 @@
 				"v.vls.presentation": {
 					"type": "object",
 					"default": {},
+					"scope": "resource",
 					"properties": {
 						"constantTypes": {
 							"type": "boolean",
@@ -338,6 +343,7 @@
 				"v.vls.inspections": {
 					"type": "object",
 					"default": {},
+					"scope": "resource",
 					"properties": {
 						"unusedParameter": {
 							"type": "boolean",
@@ -361,6 +367,7 @@
 				"v.vls.codeActions": {
 					"type": "object",
 					"default": {},
+					"scope": "resource",
 					"properties": {
 						"makePublic": {
 							"type": "boolean",
