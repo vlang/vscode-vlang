@@ -31,8 +31,7 @@ concurrency:
 jobs:
   build:
     outputs:
-      marketplace_published: ${{ steps.registry_versions.outputs.marketplace_published }}
-      openvsx_published: ${{ steps.registry_versions.outputs.openvsx_published }}
+      package_version: ${{ steps.tag_version.outputs.package_version }}
     # A deleted tag must not run the pipeline (upstream's guard).
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
@@ -53,6 +52,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Check tag matches package.json version
+        id: tag_version
         run: |
           tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
@@ -77,10 +77,87 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg (expected $pkg, or $pkg-<suffix> for pre-releases)"
             exit 1
           fi
+          echo "package_version=$pkg" >> "$GITHUB_OUTPUT"
         if: startsWith(github.ref, 'refs/tags/')
+      - name: Run tests
+        run: npm test
+      - name: Run grammar tests
+        run: npm run test:grammar
+      - name: Build
+        run: npm run build
+      - name: Package
+        run: |
+          if [ -n "$PRE_RELEASE" ]; then
+            npm run build:prod && npx --no-install vsce package --pre-release
+          else
+            npm run package
+          fi
+      - name: Require green CI on the tagged SHA
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
+          conclusion=""
+          for _ in $(seq 1 180); do
+            conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json status,conclusion --jq 'if (.[0].status // "") == "completed" then (.[0].conclusion // "") else "pending" end')"
+            if [ "$conclusion" != "pending" ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$conclusion" != 'success' ]; then
+            echo "No successful CI run for tag $GITHUB_REF_NAME ($sha); refusing to publish (got: '${conclusion:-none}')."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...master" --jq '.status')"
+          if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+            echo "Tag $GITHUB_REF_NAME points at $sha, which is not on master (compare status: '${status:-none}'); refusing to publish."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Upload VSIX artifact
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: ./*.vsix
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # Tag aliases and prerelease tags can share one package version. Serialize
+    # their registry checks and uploads so each check sees the previous result.
+    concurrency:
+      group: release-publish-${{ github.repository }}-${{ needs.build.outputs.package_version }}
+      cancel-in-progress: false
+    # Publishing (and release creation) needs write access and registry
+    # secrets; isolated from the build job so install/build/test code never
+    # runs with them.
+    permissions:
+      contents: write
+      actions: read
+      # Marketplace Trusted Publishing uses an OIDC token; only this isolated
+      # publish job receives it, never the build/test job.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: vsix
+          path: .
       - name: Check published version identity
         id: registry_versions
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
           pkg="$(node -p "require('./package.json').version")"
           marketplace_marker="vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
@@ -94,8 +171,9 @@ jobs:
           if printf '%s\n' "$assets" | grep -Fxq "$openvsx_marker"; then
             openvsx_marker_found=true
           fi
-          # A duplicate is only an idempotent retry when this release records
-          # that this exact source version was published to that registry.
+          # Each source marker is recorded before its registry upload. A
+          # matching marker plus an existing registry version lets a retry
+          # recognize a publish that succeeded before its job stopped.
           openvsx_url="https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg"
           if ! openvsx_response="$(curl --silent --show-error --location --write-out $'\n%{http_code}' "$openvsx_url")"; then
             echo "Open VSX version lookup failed; refusing to publish without checking for a reused version." >&2
@@ -169,78 +247,6 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Run tests
-        run: npm test
-      - name: Run grammar tests
-        run: npm run test:grammar
-      - name: Build
-        run: npm run build
-      - name: Package
-        run: |
-          if [ -n "$PRE_RELEASE" ]; then
-            npm run build:prod && npx --no-install vsce package --pre-release
-          else
-            npm run package
-          fi
-      - name: Require green CI on the tagged SHA
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
-          conclusion=""
-          for _ in $(seq 1 180); do
-            conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json status,conclusion --jq 'if (.[0].status // "") == "completed" then (.[0].conclusion // "") else "pending" end')"
-            if [ "$conclusion" != "pending" ]; then
-              break
-            fi
-            sleep 10
-          done
-          if [ "$conclusion" != 'success' ]; then
-            echo "No successful CI run for tag $GITHUB_REF_NAME ($sha); refusing to publish (got: '${conclusion:-none}')."
-            exit 1
-          fi
-          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...master" --jq '.status')"
-          if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
-            echo "Tag $GITHUB_REF_NAME points at $sha, which is not on master (compare status: '${status:-none}'); refusing to publish."
-            exit 1
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Upload VSIX artifact
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-artifact@v7
-        with:
-          name: vsix
-          path: ./*.vsix
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    # Publishing (and release creation) needs write access and registry
-    # secrets; isolated from the build job so install/build/test code never
-    # runs with them.
-    permissions:
-      contents: write
-      actions: read
-      # Marketplace Trusted Publishing uses an OIDC token; only this isolated
-      # publish job receives it, never the build/test job.
-      id-token: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-      - name: Download VSIX artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: vsix
-          path: .
       - name: Determine pre-release status
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -273,11 +279,20 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Record Marketplace source marker
+        if: steps.registry_versions.outputs.marketplace_published != 'true'
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          marker="$RUNNER_TEMP/vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$marker"
+          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
       # Prefer Marketplace Trusted Publishing (OIDC) as on master, so a tag
       # push works without a personal access token; fall back to VSCE_PAT only
       # when a maintainer has configured that secret.
       - name: Publish to Visual Studio Marketplace
-        if: needs.build.outputs.marketplace_published != 'true'
+        if: steps.registry_versions.outputs.marketplace_published != 'true'
         run: |
           if [ -n "${VSCE_PAT:-}" ]; then
             npx --no-install vsce publish --packagePath ./*.vsix
@@ -286,22 +301,8 @@ jobs:
           fi
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      - name: Record Marketplace source marker
-        if: needs.build.outputs.marketplace_published != 'true'
-        run: |
-          pkg="$(node -p "require('./package.json').version")"
-          marker="$RUNNER_TEMP/vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
-          printf '%s\n' "$GITHUB_SHA" > "$marker"
-          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Publish to Open VSX
-        if: needs.build.outputs.openvsx_published != 'true'
-        run: npx --no-install ovsx publish --packagePath ./*.vsix
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
       - name: Record Open VSX source marker
-        if: needs.build.outputs.openvsx_published != 'true'
+        if: steps.registry_versions.outputs.openvsx_published != 'true'
         run: |
           pkg="$(node -p "require('./package.json').version")"
           marker="$RUNNER_TEMP/vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
@@ -309,3 +310,8 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Publish to Open VSX
+        if: steps.registry_versions.outputs.openvsx_published != 'true'
+        run: npx --no-install ovsx publish --packagePath ./*.vsix
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
