@@ -6,7 +6,8 @@ import { mergeVlsSettings, newVlsSettingsOverrides } from "../vlsSettings"
 import { resetVscode, setSetting } from "./fixtures/vscode"
 import * as vscode from "vscode"
 
-const resourceScopedSettings = [
+const windowScopedSettings = [
+	"v.vls.coverageDirectory",
 	"v.vls.ownership",
 	"v.vls.semanticTokens",
 	"v.vls.callHierarchy",
@@ -34,13 +35,13 @@ describe("VLS feature settings", () => {
 		assert.deepStrictEqual(newVlsSettingsOverrides(config()), {})
 	})
 
-	it("declares VLS feature settings as resource-scoped", () => {
+	it("declares VLS settings as window-scoped", () => {
 		const manifest = JSON.parse(
 			fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
 		) as PackageSettings
 		const properties = manifest.contributes.configuration.properties
-		for (const setting of resourceScopedSettings) {
-			assert.equal(properties[setting]?.scope, "resource", setting)
+		for (const setting of windowScopedSettings) {
+			assert.equal(properties[setting]?.scope, "window", setting)
 		}
 	})
 
@@ -70,12 +71,26 @@ describe("VLS feature settings", () => {
 		})
 	})
 
-	it("lets the workspace folder value win", () => {
+	it("lets the workspace value win", () => {
 		resetVscode()
 		setSetting("v.vls.ownership", false)
-		setSetting("v.vls.ownership", true, "workspaceFolder")
+		setSetting("v.vls.ownership", true, "workspace")
 
 		assert.deepStrictEqual(newVlsSettingsOverrides(config()), { ownership: true })
+	})
+
+	it("ignores workspace-folder values", () => {
+		const inspector = {
+			inspect<T>(key: string) {
+				if (key !== "ownership") return undefined
+				return {
+					globalValue: false as T,
+					workspaceFolderValue: true as T,
+				}
+			},
+		}
+
+		assert.deepStrictEqual(newVlsSettingsOverrides(inspector), { ownership: false })
 	})
 
 	it("keeps explicitly configured fields from lower scopes of a group", () => {

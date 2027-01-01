@@ -50,19 +50,17 @@ function migratedArraySetting(
 	key: string,
 	aliasSection: string,
 	aliasKey: string,
-	folder?: vscode.Uri,
 ): string[] {
-	return migratedSetting(section, key, aliasSection, aliasKey, [] as string[], folder)
+	return migratedSetting(section, key, aliasSection, aliasKey, [] as string[])
 }
 
 async function sendSettings(client: LanguageClient): Promise<void> {
-	const folder = vscode.workspace.workspaceFolders?.[0]?.uri
 	// VLS also reads the native `vls` section through workspace/configuration.
 	// Include it in our snapshot so a later didChangeConfiguration cannot clear
 	// values the user set there; the extension's own `v.vls` keys win.
 	const features = mergeVlsSettings(
-		newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls", folder)),
-		newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls", folder)),
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("vls")),
+		newVlsSettingsOverrides(vscode.workspace.getConfiguration("v.vls")),
 	)
 	const inlayHints = {
 		enabled: featureEnabled("inlayHints.enabled"),
@@ -72,7 +70,6 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 			"vls",
 			"inlayHints.variableTypes",
 			true,
-			folder,
 		),
 		parameterNames: migratedSetting(
 			"v.vls",
@@ -80,7 +77,6 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 			"vls",
 			"inlayHints.parameterNames",
 			true,
-			folder,
 		),
 	}
 	await client.sendNotification("workspace/didChangeConfiguration", {
@@ -89,24 +85,22 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 				...features,
 				inlayHints,
 				diagnostics: { enabled: featureEnabled("diagnostics") },
-				defines: migratedArraySetting("v.vls", "defines", "vls", "defines", folder),
+				defines: migratedArraySetting("v.vls", "defines", "vls", "defines"),
 				coverageDirectory: migratedSetting(
 					"v.vls",
 					"coverageDirectory",
 					"vls",
 					"coverageDirectory",
 					"",
-					folder,
 				),
 			},
-			defines: migratedArraySetting("v.vls", "defines", "vls", "defines", folder),
+			defines: migratedArraySetting("v.vls", "defines", "vls", "defines"),
 			coverageDirectory: migratedSetting(
 				"v.vls",
 				"coverageDirectory",
 				"vls",
 				"coverageDirectory",
 				"",
-				folder,
 			),
 		},
 	})

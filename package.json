@@ -224,13 +224,13 @@
 				"v.vls.coverageDirectory": {
 					"type": "string",
 					"default": "",
-					"scope": "resource",
+					"scope": "window",
 					"description": "Directory a `v -coverage` run recorded into. VLS reads it to offer Generate test actions for untested functions."
 				},
 				"v.vls.ownership": {
 					"type": "boolean",
 					"default": false,
-					"scope": "resource",
+					"scope": "window",
 					"description": "Enable opt-in ownership checking from VLS."
 				},
 				"v.vls.semanticTokens": {
@@ -241,13 +241,13 @@
 						"none"
 					],
 					"default": "full",
-					"scope": "resource",
+					"scope": "window",
 					"description": "Semantic token mode offered by VLS: full, syntax, or none."
 				},
 				"v.vls.callHierarchy": {
 					"type": "object",
 					"default": {},
-					"scope": "resource",
+					"scope": "window",
 					"properties": {
 						"incoming": {
 							"type": "boolean",
@@ -263,7 +263,7 @@
 				"v.vls.codeLens": {
 					"type": "object",
 					"default": {},
-					"scope": "resource",
+					"scope": "window",
 					"properties": {
 						"enabled": {
 							"type": "boolean",
@@ -283,7 +283,7 @@
 				"v.vls.presentation": {
 					"type": "object",
 					"default": {},
-					"scope": "resource",
+					"scope": "window",
 					"properties": {
 						"constantTypes": {
 							"type": "boolean",
@@ -343,7 +343,7 @@
 				"v.vls.inspections": {
 					"type": "object",
 					"default": {},
-					"scope": "resource",
+					"scope": "window",
 					"properties": {
 						"unusedParameter": {
 							"type": "boolean",
@@ -367,7 +367,7 @@
 				"v.vls.codeActions": {
 					"type": "object",
 					"default": {},
-					"scope": "resource",
+					"scope": "window",
 					"properties": {
 						"makePublic": {
 							"type": "boolean",

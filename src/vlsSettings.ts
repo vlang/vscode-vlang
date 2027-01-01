@@ -4,9 +4,7 @@
 // the user explicitly configured, leaving project settings intact otherwise.
 
 export interface ConfigInspector {
-	inspect<T>(
-		key: string,
-	): { globalValue?: T; workspaceValue?: T; workspaceFolderValue?: T } | undefined
+	inspect<T>(key: string): { globalValue?: T; workspaceValue?: T } | undefined
 }
 
 const groupKeys: Record<string, readonly string[]> = {
@@ -45,7 +43,7 @@ const groupKeys: Record<string, readonly string[]> = {
 function configured<T>(config: ConfigInspector, key: string): T | undefined {
 	const info = config.inspect<T>(key)
 	if (!info) return undefined
-	return info.workspaceFolderValue ?? info.workspaceValue ?? info.globalValue
+	return info.workspaceValue ?? info.globalValue
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -66,7 +64,7 @@ function configuredObject(
 	if (!info) return undefined
 	const merged: Record<string, unknown> = {}
 	let found = false
-	for (const scope of [info.globalValue, info.workspaceValue, info.workspaceFolderValue]) {
+	for (const scope of [info.globalValue, info.workspaceValue]) {
 		if (!isPlainObject(scope)) continue
 		found = true
 		Object.assign(merged, scope)
