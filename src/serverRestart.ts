@@ -20,14 +20,11 @@ export interface SettingChange {
  * running server cannot be re-pointed at another process, so the manager stops
  * it and starts the new one. `v.vls.enable` starts or stops the client.
  *
- * The feature toggles are deliberately absent. `v.vls.inlayHints.enabled` and
- * `v.vls.diagnostics`, and the deprecated `vls.inlayHints.enabled` and
- * `vls.diagnostics.enabled`, reach a running server as a
- * `didChangeConfiguration` notification (`sendSettingsNow`), which is the whole
- * of the change they need. Listing them here stopped the server and started it
- * again only to reach the state the notification had already reached: the
- * workspace index was rebuilt, the crash-recovery budget reset and the status
- * bar flapped, all for a setting the server honours live.
+ * Diagnostics, inlay hints, ownership, inspections, call hierarchy, and code
+ * actions are applied live by VLS. CodeLens, presentation, and semantic-token
+ * settings affect provider results already cached by VS Code; the supported
+ * VLS does not request those providers to refresh after configuration changes.
+ * Restarting discards that stale provider state.
  */
 export const serverRestartSettings: readonly string[] = [
 	"v.vls.enable",
@@ -37,6 +34,12 @@ export const serverRestartSettings: readonly string[] = [
 	"vls.command",
 	"vls.args",
 	"vls.vCommand",
+	"v.vls.semanticTokens",
+	"v.vls.codeLens",
+	"v.vls.presentation",
+	"vls.semanticTokens",
+	"vls.codeLens",
+	"vls.presentation",
 ]
 
 /** Whether this configuration change requires the server to be restarted. */

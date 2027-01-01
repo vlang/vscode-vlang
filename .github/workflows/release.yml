@@ -24,8 +24,15 @@ on:
 # Least privilege: nothing in this workflow runs with implicit token scopes.
 permissions: {}
 
+concurrency:
+  group: release-${{ github.repository }}-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && 'tags' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    outputs:
+      marketplace_published: ${{ steps.registry_versions.outputs.marketplace_published }}
+      openvsx_published: ${{ steps.registry_versions.outputs.openvsx_published }}
     # A deleted tag must not run the pipeline (upstream's guard).
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
@@ -71,31 +78,94 @@ jobs:
             exit 1
           fi
         if: startsWith(github.ref, 'refs/tags/')
-      - name: Ensure prerelease version is not already published
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && env.PRE_RELEASE != ''
+      - name: Check published version identity
+        id: registry_versions
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
-          tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
-          # Allow reruns of the exact same tag (idempotent). A release that
-          # merely exists is not proof of a publish - a maintainer can create
-          # it by hand before the first build reaches this step - so require
-          # the VSIX that the earlier attempt attached to it.
-          assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(" ")' 2>/dev/null || echo "")"
-          if printf '%s' "$assets" | grep -q '\.vsix'; then
-            echo "Release $GITHUB_REF_NAME already carries a VSIX; treating as rerun, skipping published-version check."
-            exit 0
+          marketplace_marker="vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
+          openvsx_marker="vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
+          assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join("\n")' 2>/dev/null || echo "")"
+          marketplace_marker_found=false
+          openvsx_marker_found=false
+          if printf '%s\n' "$assets" | grep -Fxq "$marketplace_marker"; then
+            marketplace_marker_found=true
           fi
-          # Detect a repeated RC that reuses an already-published numeric version:
-          # rc.2 with the same package.json as rc.1 would otherwise pass with
-          # --skip-duplicate and silently leave the gallery unchanged. Both
-          # registries are checked: a partial publish can leave the version in
-          # only one of them.
-          openvsx="$(curl -fsS "https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" || echo "")"
-          marketplace="$(npx --no-install vsce show vlanguage.vscode-vlang --json 2>/dev/null | PKG="$pkg" node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const v=JSON.parse(d).versions||[];console.log(v.some(x=>x.version===process.env.PKG)?process.env.PKG:'')}catch{console.log('')}})" || echo "")"
-          if [ "$openvsx" = "$pkg" ] || [ "$marketplace" = "$pkg" ]; then
-            where="$([ "$openvsx" = "$pkg" ] && echo 'Open VSX' || echo 'Marketplace')"
-            echo "Version $pkg is already published to $where; bump package.json for this prerelease (a distinct numeric version is required per RC)."
+          if printf '%s\n' "$assets" | grep -Fxq "$openvsx_marker"; then
+            openvsx_marker_found=true
+          fi
+          # A duplicate is only an idempotent retry when this release records
+          # that this exact source version was published to that registry.
+          openvsx_url="https://open-vsx.org/api/vlanguage/vscode-vlang/$pkg"
+          if ! openvsx_response="$(curl --silent --show-error --location --write-out $'\n%{http_code}' "$openvsx_url")"; then
+            echo "Open VSX version lookup failed; refusing to publish without checking for a reused version." >&2
             exit 1
+          fi
+          openvsx_status="${openvsx_response##*$'\n'}"
+          openvsx_body="${openvsx_response%$'\n'*}"
+          if [ "$openvsx_status" = "404" ]; then
+            openvsx=""
+          elif [ "$openvsx_status" != "200" ]; then
+            echo "Open VSX version lookup returned HTTP $openvsx_status; refusing to publish." >&2
+            exit 1
+          elif ! openvsx="$(printf '%s' "$openvsx_body" | node -e '
+            let data = ""
+            process.stdin.on("data", chunk => data += chunk).on("end", () => {
+              try {
+                const version = JSON.parse(data).version
+                if (typeof version !== "string") throw new Error("missing version")
+                console.log(version)
+              } catch (error) {
+                console.error(`Invalid Open VSX version response: ${error.message}`)
+                process.exitCode = 1
+              }
+            })
+          ')"; then
+            echo "Could not parse Open VSX version response; refusing to publish." >&2
+            exit 1
+          fi
+          if ! marketplace_data="$(npx --no-install vsce show vlanguage.vscode-vlang --json)"; then
+            echo "Marketplace version lookup failed; refusing to publish without checking for a reused version." >&2
+            exit 1
+          fi
+          if ! marketplace="$(printf '%s' "$marketplace_data" | PKG="$pkg" node -e '
+            let data = ""
+            process.stdin.on("data", chunk => data += chunk).on("end", () => {
+              try {
+                const versions = JSON.parse(data).versions
+                if (!Array.isArray(versions) || !versions.every(version => typeof version?.version === "string")) {
+                  throw new Error("unexpected versions response")
+                }
+                console.log(versions.some(version => version.version === process.env.PKG) ? process.env.PKG : "")
+              } catch (error) {
+                console.error(`Invalid Marketplace version response: ${error.message}`)
+                process.exitCode = 1
+              }
+            })
+          ')"; then
+            echo "Could not parse Marketplace version response; refusing to publish." >&2
+            exit 1
+          fi
+          marketplace_published=false
+          if [ "$marketplace" = "$pkg" ]; then
+            if [ "$marketplace_marker_found" != true ]; then
+              echo "Marketplace version $pkg exists without a matching source marker for $GITHUB_SHA; refusing to publish a different artifact under the same version." >&2
+              exit 1
+            fi
+            marketplace_published=true
+          fi
+          openvsx_published=false
+          if [ "$openvsx" = "$pkg" ]; then
+            if [ "$openvsx_marker_found" != true ]; then
+              echo "Open VSX version $pkg exists without a matching source marker for $GITHUB_SHA; refusing to publish a different artifact under the same version." >&2
+              exit 1
+            fi
+            openvsx_published=true
+          fi
+          echo "marketplace_published=$marketplace_published" >> "$GITHUB_OUTPUT"
+          echo "openvsx_published=$openvsx_published" >> "$GITHUB_OUTPUT"
+          if [ "$marketplace_published" = true ] && [ "$openvsx_published" = true ]; then
+            echo "Version $pkg was already published to both registries from $GITHUB_SHA."
           fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,15 +277,35 @@ jobs:
       # push works without a personal access token; fall back to VSCE_PAT only
       # when a maintainer has configured that secret.
       - name: Publish to Visual Studio Marketplace
+        if: needs.build.outputs.marketplace_published != 'true'
         run: |
           if [ -n "${VSCE_PAT:-}" ]; then
-            npx --no-install vsce publish --packagePath ./*.vsix --skip-duplicate
+            npx --no-install vsce publish --packagePath ./*.vsix
           else
-            npx --no-install vsce publish --oidc --packagePath ./*.vsix --skip-duplicate
+            npx --no-install vsce publish --oidc --packagePath ./*.vsix
           fi
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Record Marketplace source marker
+        if: needs.build.outputs.marketplace_published != 'true'
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          marker="$RUNNER_TEMP/vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$marker"
+          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Publish to Open VSX
-        run: npx --no-install ovsx publish --packagePath ./*.vsix --skip-duplicate
+        if: needs.build.outputs.openvsx_published != 'true'
+        run: npx --no-install ovsx publish --packagePath ./*.vsix
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      - name: Record Open VSX source marker
+        if: needs.build.outputs.openvsx_published != 'true'
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          marker="$RUNNER_TEMP/vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$marker"
+          gh release upload "$GITHUB_REF_NAME" "$marker" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
