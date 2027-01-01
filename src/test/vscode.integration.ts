@@ -70,11 +70,7 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 		)
 		return running.length === 0 ? true : undefined
 	}, "previous V tasks to finish")
-	// Even after taskExecutions empties, VS Code may still be tearing down the
-	// previous terminal on macOS. A brief settle avoids attributing the tail of
-	// that teardown to the next task. Other hosts do not need the fixed delay.
-	const isMacOS = process.platform === "darwin"
-	if (isMacOS) await new Promise((resolve) => setTimeout(resolve, 1000))
+	if (process.platform === "darwin") await closeTaskTerminals()
 	async function runOnce(): Promise<{
 		exitCode: number | undefined
 		taskDetails: string[]
@@ -679,4 +675,20 @@ export async function run(): Promise<void> {
 	await assertVlsReady(restored.pid, main)
 	assertVlsStartupConfiguration(serverEvents())
 	console.log("VLS configuration was sent once per initialized server without racing shutdown")
+}
+
+async function closeTaskTerminals(): Promise<void> {
+	const terminals = [...vscode.window.terminals]
+	if (terminals.length === 0) return
+	const pending = new Set(terminals)
+	const listener = vscode.window.onDidCloseTerminal((terminal) => pending.delete(terminal))
+	try {
+		for (const terminal of terminals) terminal.dispose()
+		await waitFor(
+			() => (pending.size === 0 ? true : undefined),
+			"previous task terminals to close",
+		)
+	} finally {
+		listener.dispose()
+	}
 }
