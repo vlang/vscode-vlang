@@ -3,7 +3,15 @@ import * as cp from "child_process"
 import { promisify } from "util"
 import * as path from "path"
 import * as fs from "node:fs"
-import { createMirrorAsync, isIgnored, removeMirror, writeBufferToMirror } from "./mirror"
+import {
+	createMirrorAsync,
+	isIgnored,
+	isMirrorInput,
+	mirrorFileKey,
+	pruneMirrorAsync,
+	removeMirror,
+	writeBufferToMirror,
+} from "./mirror"
 import { parseJsonErrors, toVscodeDiagnostic, VCompilerDiagnostic } from "./parse"
 import { findWordOccurrences, isDeclarationOccurrence } from "./symbols"
 import type { WordOccurrence } from "./symbols"
@@ -39,6 +47,8 @@ export interface CompilerWorkerOptions {
 	debounceMs?: number
 	/** Replaces the compiler invocation with a deterministic check in tests. */
 	runCheck?: (target: string, cwd: string) => Promise<VCompilerDiagnostic[]>
+	/** Parent directory for mirrors; defaults to the OS temp directory. */
+	mirrorParent?: string
 }
 
 function openDocuments(): vscode.TextDocument[] {
@@ -100,19 +110,28 @@ export function parseVWhere(
 }
 
 export class CompilerWorker {
+	/** One mirror per workspace root, keyed by fileKey(root). */
 	private mirrors = new Map<string, string>()
+	/** Serializes mirror creation/removal per root so concurrent checks share
+	 * one mirror and forced recreations never orphan an in-flight one. */
+	private mirrorChains = new Map<string, Promise<void>>()
 	private cache = new Map<string, vscode.Diagnostic[]>()
 	/** Previous cache keys per root, for atomic replacement. */
 	private rootKeys = new Map<string, Set<string>>()
 	private readonly runCheck: CompilerWorkerOptions["runCheck"]
+	private readonly mirrorParent?: string
+	private disposed = false
 
 	constructor(options: CompilerWorkerOptions = {}) {
 		this.runCheck = options.runCheck
+		this.mirrorParent = options.mirrorParent
 	}
 
 	dispose(): void {
+		this.disposed = true
 		for (const m of this.mirrors.values()) removeMirror(m)
 		this.mirrors.clear()
+		this.mirrorChains.clear()
 		this.cache.clear()
 		this.rootKeys.clear()
 	}
@@ -164,18 +183,30 @@ export class CompilerWorker {
 		return folder?.uri.fsPath ?? path.dirname(uri.fsPath)
 	}
 
-	private async ensureMirror(root: string, force = false): Promise<string> {
-		if (force) {
-			const existing = this.mirrors.get(root)
-			if (existing) removeMirror(existing)
-			this.mirrors.delete(root)
-		}
-		let m = this.mirrors.get(root)
-		if (!m) {
-			m = await createMirrorAsync(root)
-			this.mirrors.set(root, m)
-		}
-		return m
+	private async ensureMirror(root: string): Promise<string> {
+		const key = fileKey(root)
+		const previous = this.mirrorChains.get(key) ?? Promise.resolve()
+		const operation = previous.then(async () => {
+			if (this.disposed) throw new Error("CompilerWorker disposed")
+			const existing = this.mirrors.get(key)
+			if (existing) return existing
+			const created = await createMirrorAsync(root, this.mirrorParent)
+			if (this.disposed) {
+				removeMirror(created)
+				throw new Error("CompilerWorker disposed")
+			}
+			this.mirrors.set(key, created)
+			return created
+		})
+		const chain = operation.then(
+			() => undefined,
+			() => undefined,
+		)
+		this.mirrorChains.set(key, chain)
+		void chain.then(() => {
+			if (this.mirrorChains.get(key) === chain) this.mirrorChains.delete(key)
+		})
+		return operation
 	}
 
 	/** Sync a single mirror file with the open buffer or disk. Returns false if source deleted. */
@@ -251,7 +282,7 @@ export class CompilerWorker {
 			if (doc.uri.scheme !== "file") continue
 			const rel = path.relative(root, doc.uri.fsPath)
 			if (rel.startsWith("..") || path.isAbsolute(rel)) continue
-			overlays.set(fileKey(rel), { rel, content: doc.getText() })
+			overlays.set(mirrorFileKey(rel), { rel, content: doc.getText() })
 		}
 		const seen = new Set<string>()
 		const walk = async (directory: string): Promise<void> => {
@@ -268,14 +299,9 @@ export class CompilerWorker {
 					await walk(full)
 					continue
 				}
-				if (!entry.isFile()) continue
-				const relevant =
-					isVSource(entry.name) ||
-					/^\.?(?:h|hpp|hh|c|cc|cpp)$/i.test(path.extname(entry.name)) ||
-					entry.name === "v.mod"
-				if (!relevant) continue
+				if (!entry.isFile() || !isMirrorInput(entry.name)) continue
 				const rel = path.relative(root, full)
-				const key = fileKey(rel)
+				const key = mirrorFileKey(rel)
 				seen.add(key)
 				const overlay = overlays.get(key)
 				if (overlay) {
@@ -294,8 +320,14 @@ export class CompilerWorker {
 		await walk(root)
 		// Buffers for files not on disk still belong to the project.
 		for (const [key, overlay] of overlays) {
-			if (!seen.has(key)) writeBufferToMirror(mirror, overlay.rel, overlay.content)
+			if (!seen.has(key)) {
+				seen.add(key)
+				writeBufferToMirror(mirror, overlay.rel, overlay.content)
+			}
 		}
+		// Reconcile the mirror with the current source tree: deleted files must
+		// not linger as stale siblings during a reused-mirror check.
+		await pruneMirrorAsync(mirror, seen)
 	}
 
 	/**
@@ -328,7 +360,7 @@ export class CompilerWorker {
 	async checkProjectAsync(rootUri?: vscode.Uri): Promise<vscode.Diagnostic[]> {
 		const root = rootUri?.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 		if (!root) return []
-		const mirror = await this.ensureMirror(root, true)
+		const mirror = await this.ensureMirror(root)
 		await this.syncMirrorProject(root, mirror)
 		const diags = await this.runCheckAsync(mirror, mirror, root)
 		return this.applyProjectDiags(root, mirror, diags)
@@ -374,11 +406,22 @@ export class CompilerWorker {
 	}
 
 	async checkFileAsync(uri: vscode.Uri): Promise<vscode.Diagnostic[]> {
+		return (await this.checkFileGroupAsync(uri)).get(uri.toString()) ?? []
+	}
+
+	/** Check one document and return diagnostics for every open document the
+	 * compiler checked alongside it.
+	 *
+	 * V checks a whole module (`v -check <dir>`), so an edit to one file can
+	 * introduce or clear errors in its open siblings. Publishing only the
+	 * triggering URI leaves those siblings stale until they are edited too.
+	 */
+	async checkFileGroupAsync(uri: vscode.Uri): Promise<Map<string, vscode.Diagnostic[]>> {
 		this.cache.delete(uri.toString())
 		const root = this.workspaceRoot(uri)
 		const mirror = await this.ensureMirror(root)
 		const rel = path.relative(root, uri.fsPath)
-		if (rel.startsWith("..")) {
+		if (rel.startsWith("..") || path.isAbsolute(rel)) {
 			const target = this.checkTarget(uri.fsPath)
 			const diags = await this.runCheckAsync(
 				target,
@@ -390,7 +433,7 @@ export class CompilerWorker {
 				.filter((r) => r.uri.toString() === uri.toString())
 				.map((r) => r.diagnostic)
 			this.cache.set(uri.toString(), fileDiags)
-			return fileDiags
+			return new Map([[uri.toString(), fileDiags]])
 		}
 		// The compiler needs the whole project, not just the module of the
 		// document that triggered this check: imports, headers and v.mod all
@@ -399,19 +442,46 @@ export class CompilerWorker {
 		const alive = this.syncMirrorFile(root, mirror, rel, uri)
 		if (!alive) {
 			this.cache.delete(uri.toString())
-			return []
+			return new Map([[uri.toString(), []]])
 		}
 		const mirrorFile = path.join(mirror, rel)
-		const diags = await this.runCheckAsync(this.checkTarget(mirrorFile), mirror, root)
-		const fileDiags: vscode.Diagnostic[] = []
+		const target = this.checkTarget(mirrorFile)
+		const diags = await this.runCheckAsync(target, mirror, root)
+		const grouped = new Map<string, vscode.Diagnostic[]>()
 		for (const d of diags) {
 			const { uri: dUri, diagnostic } = toVscodeDiagnostic(d, mirror)
 			const rel2 = path.relative(mirror, dUri.fsPath)
-			const origPath = path.join(root, rel2)
-			if (origPath === uri.fsPath) fileDiags.push(diagnostic)
+			if (rel2.startsWith("..") || path.isAbsolute(rel2)) continue
+			const origUri = vscode.Uri.file(path.join(root, rel2))
+			const key = origUri.toString()
+			const arr = grouped.get(key) ?? []
+			arr.push(diagnostic)
+			grouped.set(key, arr)
 		}
-		this.cache.set(uri.toString(), fileDiags)
-		return fileDiags
+		// Open siblings in the checked module must also be refreshed: an error
+		// that just appeared or disappeared there is part of this check result.
+		const moduleCheck = /\.v$/.test(uri.fsPath) && !uri.fsPath.endsWith("_test.v")
+		const moduleDir = path.dirname(uri.fsPath)
+		const result = new Map<string, vscode.Diagnostic[]>()
+		for (const doc of openDocuments()) {
+			if (doc.uri.scheme !== "file") continue
+			const key = doc.uri.toString()
+			const inModule =
+				moduleCheck &&
+				path.dirname(doc.uri.fsPath) === moduleDir &&
+				path.relative(root, doc.uri.fsPath).startsWith("..") === false
+			if (key === uri.toString() || inModule || grouped.has(key)) {
+				const arr = grouped.get(key) ?? []
+				result.set(key, arr)
+				this.cache.set(key, arr)
+			}
+		}
+		if (!result.has(uri.toString())) {
+			const arr = grouped.get(uri.toString()) ?? []
+			result.set(uri.toString(), arr)
+			this.cache.set(uri.toString(), arr)
+		}
+		return result
 	}
 
 	private findWord(uri: vscode.Uri, position: vscode.Position): string | undefined {

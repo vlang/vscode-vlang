@@ -124,6 +124,22 @@ describe("test explorer debug session wait", () => {
 		explorer.dispose()
 	})
 
+	it("stops a matching debug session that starts after cancellation settled the wait", async () => {
+		resetVscode()
+		const explorer = new VTestExplorer()
+		const { token, cancel } = cancellationToken()
+		const waiting = waitFor(explorer, sessionName, token)
+		cancel()
+		assert.equal(await Promise.race([waiting.done.then(() => true), delay(200)]), true)
+		waiting.dispose()
+		debugEvents.start.fire(resolvedSession)
+		assert.deepEqual(state.stoppedSessions, [resolvedSession])
+		// The one-shot guard cleans up after stopping the late session.
+		debugEvents.start.fire({ ...resolvedSession, id: "session-2" })
+		assert.deepEqual(state.stoppedSessions, [resolvedSession])
+		explorer.dispose()
+	})
+
 	// Finding 4852807975: the basename alone named two different test files the
 	// same, so both waits latched the first session and both settled together.
 	it("names each launch uniquely while keeping the basename visible", () => {

@@ -519,3 +519,44 @@ export const ColorInformation = class {
 export const ColorPresentation = class {
 	constructor(readonly label: string) {}
 }
+
+export const SemanticTokensLegend = class {
+	constructor(
+		public readonly tokenTypes: readonly string[],
+		public readonly tokenModifiers: readonly string[],
+	) {}
+}
+
+/** Delta-encoded semantic tokens, like VS Code's builder: pushes must be in
+ * source order, otherwise the resulting deltas are invalid. */
+export const SemanticTokensBuilder = class {
+	private readonly tokens: {
+		line: number
+		char: number
+		length: number
+		type: number
+		mod: number
+	}[] = []
+	constructor(_legend: unknown) {}
+	push(line: number, char: number, length: number, type: number, mod: number): void {
+		this.tokens.push({ line, char, length, type, mod })
+	}
+	build(): { data: number[] } {
+		const data: number[] = []
+		let prevLine = 0
+		let prevChar = 0
+		for (const token of this.tokens) {
+			const deltaLine = token.line - prevLine
+			const deltaStart = deltaLine === 0 ? token.char - prevChar : token.char
+			if (deltaLine < 0 || (deltaLine === 0 && deltaStart < 0)) {
+				throw new Error(
+					`semantic tokens pushed out of source order: (${token.line},${token.char}) after (${prevLine},${prevChar})`,
+				)
+			}
+			data.push(deltaLine, deltaStart, token.length, token.type, token.mod)
+			prevLine = token.line
+			prevChar = token.char
+		}
+		return { data }
+	}
+}

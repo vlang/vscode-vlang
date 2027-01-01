@@ -523,6 +523,52 @@ describe("compiler worker mirror and cache", () => {
 		assert.equal(fs.existsSync(marker), true, "the managed compiler was not launched")
 	})
 
+	it("prunes deleted source files when reusing a mirror", async () => {
+		const helper = path.join(root, "helper.v")
+		fs.writeFileSync(helper, "BAD")
+		const mirrored: string[][] = []
+		const w = new CompilerWorker({
+			runCheck: async (target) => {
+				mirrored.push(fs.readdirSync(target))
+				return checkContents(target)
+			},
+		})
+		workers.push(w)
+		await w.checkFileAsync(uri(path.join(root, "main.v")))
+		fs.rmSync(helper)
+		await w.checkFileAsync(uri(path.join(root, "main.v")))
+		assert.equal(
+			mirrored[1]?.includes("helper.v"),
+			false,
+			"a deleted sibling must not survive in the reused mirror",
+		)
+	})
+
+	it("coalesces simultaneous first mirror creations without leaking mirrors", async () => {
+		const mirrorParent = fs.mkdtempSync(path.join(os.tmpdir(), "vmirror-parent-"))
+		try {
+			fs.writeFileSync(path.join(root, "a.v"), "fn a() {}\n")
+			fs.writeFileSync(path.join(root, "b.v"), "fn b() {}\n")
+			const w = new CompilerWorker({
+				runCheck: async () => [],
+				mirrorParent,
+			})
+			workers.push(w)
+			await Promise.all([
+				w.checkFileAsync(uri(path.join(root, "a.v"))),
+				w.checkFileAsync(uri(path.join(root, "b.v"))),
+				w.checkProjectAsync(uri(root)),
+			])
+			assert.equal(
+				fs.readdirSync(mirrorParent).length,
+				1,
+				"concurrent first checks must share one mirror and leave no orphans",
+			)
+		} finally {
+			fs.rmSync(mirrorParent, { recursive: true, force: true })
+		}
+	})
+
 	it("launches the managed compiler for v where", async () => {
 		const marker = path.join(root, "where-launched.txt")
 		const script = fakeCompiler(root, marker, ["echo main.v:1: fn target"])

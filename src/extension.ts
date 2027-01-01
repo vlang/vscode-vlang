@@ -21,6 +21,7 @@ import { getCompilerWorker } from "./compiler/worker"
 import { registerContributorCommands } from "./contributorMode"
 import { registerDocumentFormatting } from "./formatProvider"
 import { isVlsEnabled, VlsManager } from "langserver"
+import { startVlsManager } from "./vlsStartup"
 import { registerStatusBar } from "./statusBar"
 import { registerSelectExecutable } from "./selectExecutable"
 import { log, outputChannel, vlsOutputChannel } from "logger"
@@ -35,7 +36,7 @@ import { registerTestExplorer } from "testExplorer"
 import { requiresServerRestart } from "./serverRestart"
 import { shouldPublishCompilerDiagnostics, vlsEngineAction } from "./enginePolicy"
 import { resolvedVCommand, vSetting } from "./vExecutable"
-import { shellQuoteArgument } from "./processExecution"
+import { detectTerminalShell, terminalCommand } from "./processExecution"
 import vscode, { ConfigurationChangeEvent, ExtensionContext, workspace } from "vscode"
 import { installV, isVInstalled } from "./utils"
 import { registerVTasks, VTaskManager } from "./vTasks"
@@ -102,24 +103,16 @@ export function setWorkspaceHasVFiles(relevant: boolean): void {
 
 /** Start the language server, reporting the failures its own recovery cannot. */
 async function startVls(taskManager: VTaskManager): Promise<boolean> {
-	const manager = new VlsManager(
-		taskManager,
-		(reason) => {
-			log(`VLS health: ${reason}`)
-			vlsHealthMonitor.recordCrash(new Error(reason))
-			onEngineStateChanged?.()
+	return startVlsManager({
+		createManager: (onCrash, onStateChange) =>
+			new VlsManager(taskManager, onCrash, onStateChange),
+		healthMonitor: vlsHealthMonitor,
+		adoptManager: (manager) => {
+			vlsManager = manager as VlsManager
 		},
-		() => onEngineStateChanged?.(),
-	)
-	if (await manager.restart()) {
-		vlsManager = manager
-		vlsHealthMonitor.clearOverride()
-		return true
-	}
-	log("Failed to start VLS.")
-	vlsHealthMonitor.recordCrash(new Error("VLS failed to start"))
-	manager.dispose()
-	return false
+		onAdopted: () => onEngineStateChanged?.(),
+		log,
+	})
 }
 
 /** Whether compiler diagnostics should publish right now. */
@@ -357,12 +350,21 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		const folder = editor ? vscode.workspace.getWorkspaceFolder(editor.document.uri) : undefined
 		const resource = folder?.uri ?? editor?.document.uri
 		const cmd = resolvedVCommand(resource, folder?.uri.fsPath) ?? vSetting(resource)
-		return [cmd, ...args].map(shellQuoteArgument).join(" ")
+		return terminalCommand(cmd, args, detectTerminalShell(vscode.env?.shell))
 	}
 	const shellOut = async (args: string[]) => {
+		let line: string
+		try {
+			line = vShellCommand(args)
+		} catch (error) {
+			void vscode.window.showErrorMessage(
+				`Cannot run terminal command: ${error instanceof Error ? error.message : String(error)}`,
+			)
+			return
+		}
 		const term = vscode.window.createTerminal("V")
 		term.show()
-		term.sendText(vShellCommand(args))
+		term.sendText(line)
 	}
 	for (const [cmd, args] of [
 		["v.vpm.outdated", ["outdated"]],
@@ -415,9 +417,18 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				prompt: "Symbol to locate (v where)",
 			})
 			if (!input) return
+			let line: string
+			try {
+				line = vShellCommand(["where", ...input.split(/\s+/)])
+			} catch (error) {
+				void vscode.window.showErrorMessage(
+					`Cannot run terminal command: ${error instanceof Error ? error.message : String(error)}`,
+				)
+				return
+			}
 			const term = vscode.window.createTerminal("V")
 			term.show()
-			term.sendText(vShellCommand(["where", ...input.split(/\s+/)]))
+			term.sendText(line)
 		}),
 	)
 	context.subscriptions.push(
@@ -541,6 +552,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 			}
 			vlsHealthMonitor.clearOverride()
 			await vlsManager.restart()
+			onEngineStateChanged?.()
 		},
 		() => vlsManager?.isRunning() ?? false,
 	)
@@ -599,6 +611,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 				vlsManager?.dispose()
 				vlsManager = undefined
 				vlsHealthMonitor.clearOverride()
+				onEngineStateChanged?.()
 				dropVlsRetry()
 				log("VLS has been stopped.")
 			} else if (vlsEnabled && !vlsManager && requiresServerRestart(e)) {

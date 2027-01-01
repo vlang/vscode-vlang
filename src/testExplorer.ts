@@ -20,6 +20,10 @@ import { applyProfileFlags } from "./profiles"
 /** How long to wait for a `v test` run before giving it up. */
 const runTimeoutMs = 120_000
 
+/** How long to keep the one-shot guard for a debug session that starts after
+ * cancellation, so an abandoned launch cannot leak a listener forever. */
+const lateSessionGuardMs = 30_000
+
 /** The id prefix for a test item, so a file and its tests are told apart. */
 const filePrefix = "file:"
 const testPrefix = "test:"
@@ -498,12 +502,18 @@ export class VTestExplorer implements vscode.Disposable {
 		let targetSession: vscode.DebugSession | undefined
 		let terminated = false
 		let settled = false
+		let cancelledNoSession = false
+		let guardTimer: NodeJS.Timeout | undefined
 		let resolveDone: () => void = () => {}
 		const done = new Promise<void>((resolve) => (resolveDone = resolve))
 		const settle = () => {
 			if (settled) return
 			settled = true
 			resolveDone()
+		}
+		const clearGuardTimer = () => {
+			if (guardTimer) clearTimeout(guardTimer)
+			guardTimer = undefined
 		}
 		const stopMatchingSession = () => {
 			// stopDebugging() with no argument stops the *active* session, which
@@ -515,6 +525,14 @@ export class VTestExplorer implements vscode.Disposable {
 			if (targetId !== undefined || session.name !== name) return
 			targetId = session.id
 			targetSession = session
+			if (cancelledNoSession) {
+				// Cancellation already settled the wait before the launch
+				// appeared. Stop this exact session and release the guard.
+				void vscode.debug.stopDebugging(session)
+				clearGuardTimer()
+				start.dispose()
+				return
+			}
 			if (terminated) settle()
 		})
 		const terminate = vscode.debug.onDidTerminateDebugSession((session) => {
@@ -527,19 +545,31 @@ export class VTestExplorer implements vscode.Disposable {
 				settle()
 			}
 		})
-		const cancel = token.onCancellationRequested(() => {
+		const onCancel = () => {
 			stopMatchingSession()
+			if (!settled && !targetSession) {
+				cancelledNoSession = true
+				// Keep only the one-shot start listener so a later session is
+				// stopped, bounded so an abandoned launch cannot leak it.
+				terminate.dispose()
+				cancel.dispose()
+				guardTimer = setTimeout(() => {
+					guardTimer = undefined
+					start.dispose()
+				}, lateSessionGuardMs)
+				guardTimer.unref?.()
+			}
 			settle()
-		})
+		}
+		const cancel = token.onCancellationRequested(onCancel)
 		const dispose = () => {
+			if (cancelledNoSession && !targetSession) return
+			clearGuardTimer()
 			start.dispose()
 			terminate.dispose()
 			cancel.dispose()
 		}
-		if (token.isCancellationRequested) {
-			stopMatchingSession()
-			settle()
-		}
+		if (token.isCancellationRequested) onCancel()
 		return { done, dispose }
 	}
 

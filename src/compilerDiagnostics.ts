@@ -24,6 +24,9 @@ export class CompilerDiagnosticsController {
 	 * document can finish after newer ones and would otherwise overwrite the
 	 * current result with a stale one. */
 	private generations = new Map<string, number>()
+	/** Bumped on every document change so a module-wide check started before an
+	 * edit cannot publish stale diagnostics for sibling documents afterwards. */
+	private editGeneration = 0
 
 	constructor(worker?: CompilerWorker, shouldRun?: () => boolean) {
 		this.worker = worker ?? getCompilerWorker()
@@ -34,10 +37,16 @@ export class CompilerDiagnosticsController {
 	activate(context: vscode.ExtensionContext): void {
 		context.subscriptions.push(this.collection)
 		context.subscriptions.push(
-			vscode.workspace.onDidOpenTextDocument((doc) => this.schedule(doc)),
+			vscode.workspace.onDidOpenTextDocument((doc) => {
+				this.editGeneration++
+				this.schedule(doc)
+			}),
 		)
 		context.subscriptions.push(
-			vscode.workspace.onDidChangeTextDocument((e) => this.schedule(e.document)),
+			vscode.workspace.onDidChangeTextDocument((e) => {
+				this.editGeneration++
+				this.schedule(e.document)
+			}),
 		)
 		context.subscriptions.push(
 			vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -46,6 +55,7 @@ export class CompilerDiagnosticsController {
 		)
 		context.subscriptions.push(
 			vscode.workspace.onDidCloseTextDocument((doc) => {
+				this.editGeneration++
 				this.cancelTimer(doc.uri)
 				this.invalidate(doc.uri)
 				this.collection.delete(doc.uri)
@@ -136,19 +146,26 @@ export class CompilerDiagnosticsController {
 	async checkNowAsync(uri: vscode.Uri): Promise<void> {
 		if (!this.shouldRun()) return
 		const generation = this.invalidate(uri)
+		const editGeneration = this.editGeneration
 		try {
-			const diags = await this.worker.checkFileAsync(uri)
-			// A newer check for the same document, or a switch away from the
-			// compiler engine, makes this result obsolete: publishing it would
-			// either replace the current result with an older one or put
-			// diagnostics back after the engine switch cleared them.
-			if (this.generations.get(uri.toString()) !== generation || !this.shouldRun()) {
+			const results = await this.worker.checkFileGroupAsync(uri)
+			// A newer check for the same document, a later edit, or a switch
+			// away from the compiler engine makes this result obsolete:
+			// publishing it would replace current results with stale ones or
+			// put diagnostics back after the engine switch cleared them.
+			if (
+				this.generations.get(uri.toString()) !== generation ||
+				editGeneration !== this.editGeneration ||
+				!this.shouldRun()
+			) {
 				return
 			}
-			this.collection.set(
-				uri,
-				dedupeDiagnostics(diags.map((d) => ({ diagnostic: d, source: "v" as const }))),
-			)
+			for (const [key, diags] of results) {
+				this.collection.set(
+					vscode.Uri.parse(key),
+					dedupeDiagnostics(diags.map((d) => ({ diagnostic: d, source: "v" as const }))),
+				)
+			}
 		} catch {
 			// ignore
 		}

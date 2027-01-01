@@ -28,6 +28,21 @@ function messages(entry: unknown): string[] {
 function workerStub(check: (target: vscode.Uri) => Promise<vscode.Diagnostic[]>): CompilerWorker {
 	return {
 		checkFileAsync: check,
+		checkFileGroupAsync: async (target: vscode.Uri) =>
+			new Map([[target.toString(), await check(target)]]),
+		checkProjectAsync: async () => [],
+		invalidate() {},
+		dispose() {},
+	} as unknown as CompilerWorker
+}
+
+function groupWorkerStub(
+	check: (target: vscode.Uri) => Promise<Map<string, vscode.Diagnostic[]>>,
+): CompilerWorker {
+	return {
+		checkFileAsync: async (target: vscode.Uri) =>
+			(await check(target)).get(target.toString()) ?? [],
+		checkFileGroupAsync: check,
 		checkProjectAsync: async () => [],
 		invalidate() {},
 		dispose() {},
@@ -184,6 +199,56 @@ describe("compiler diagnostics scheduling", () => {
 		compilerOwns = false
 		controller.onEngineStateChanged()
 		assert.equal(collection().get(main.uri.toString()), undefined)
+		controller.dispose()
+	})
+
+	it("republishes diagnostics for open module siblings after a module-wide check", async () => {
+		resetVscode()
+		const main = { uri: uri("/w/main.v"), languageId: "v", version: 1, getText: () => "" }
+		const helper = { uri: uri("/w/helper.v"), languageId: "v", version: 1, getText: () => "" }
+		;(workspace.textDocuments as unknown as (typeof main)[]).push(main, helper)
+		let broken = true
+		const controller = new CompilerDiagnosticsController(
+			groupWorkerStub(async (target) => {
+				const group = new Map<string, vscode.Diagnostic[]>([[target.toString(), []]])
+				group.set(helper.uri.toString(), broken ? [diagnostic("unknown symbol")] : [])
+				return group
+			}),
+			() => true,
+		)
+		controller.activate(context())
+		collection().set(helper.uri.toString(), [diagnostic("old error")])
+
+		workspaceEvents.change.fire({ document: main })
+		await sleep(350)
+		assert.deepEqual(messages(collection().get(helper.uri.toString())), ["unknown symbol"])
+
+		broken = false
+		workspaceEvents.change.fire({ document: main })
+		await sleep(350)
+		assert.deepEqual(collection().get(helper.uri.toString()), [])
+		controller.dispose()
+	})
+
+	it("drops a module-wide check superseded by a newer edit", async () => {
+		resetVscode()
+		const main = { uri: uri("/w/main.v"), languageId: "v", version: 1, getText: () => "" }
+		const helper = { uri: uri("/w/helper.v"), languageId: "v", version: 1, getText: () => "" }
+		;(workspace.textDocuments as unknown as (typeof main)[]).push(main, helper)
+		const pending: ((group: Map<string, vscode.Diagnostic[]>) => void)[] = []
+		const controller = new CompilerDiagnosticsController(
+			groupWorkerStub(() => new Promise((resolve) => pending.push(resolve))),
+			() => true,
+		)
+		controller.activate(context())
+		const older = controller.checkNowAsync(main.uri)
+		workspaceEvents.change.fire({ document: main })
+		const newer = controller.checkNowAsync(main.uri)
+		pending[1]?.(new Map([[helper.uri.toString(), []]]))
+		await newer
+		pending[0]?.(new Map([[helper.uri.toString(), [diagnostic("stale sibling error")]]]))
+		await older
+		assert.deepEqual(collection().get(helper.uri.toString()), [])
 		controller.dispose()
 	})
 

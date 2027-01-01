@@ -55,8 +55,66 @@ function copyDir(src: string, dst: string, mirrorDir: string): void {
 	}
 }
 
-function isMirrorInput(name: string): boolean {
+export function isMirrorInput(name: string): boolean {
 	return MIRROR_INPUT.test(name) || MIRROR_FILE_NAMES.has(name)
+}
+
+/** Normalize a mirror-relative path for comparison across platforms. */
+export function mirrorFileKey(relativePath: string): string {
+	const normalized = path.normalize(relativePath)
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized
+}
+
+/** Delete mirror inputs whose source files were deleted, and empty directories.
+ *
+ * Reusing a mirror without this leaves deleted siblings behind; the compiler
+ * then checks stale sources and can mask errors or report phantom ones.
+ */
+export async function pruneMirrorAsync(
+	mirrorDir: string,
+	keepRelativeKeys: Set<string>,
+): Promise<void> {
+	const walk = async (directory: string): Promise<boolean> => {
+		let entries: fs.Dirent[]
+		try {
+			entries = await fs.promises.readdir(directory, { withFileTypes: true })
+		} catch {
+			return false
+		}
+		let empty = true
+		for (const entry of entries) {
+			const full = path.join(directory, entry.name)
+			const rel = path.relative(mirrorDir, full)
+			if (entry.isDirectory()) {
+				const childEmpty = await walk(full)
+				if (childEmpty) {
+					try {
+						await fs.promises.rmdir(full)
+					} catch {
+						// A concurrent write kept the directory alive.
+					}
+				} else {
+					empty = false
+				}
+				continue
+			}
+			if (
+				entry.isFile() &&
+				isMirrorInput(entry.name) &&
+				!keepRelativeKeys.has(mirrorFileKey(rel))
+			) {
+				try {
+					await fs.promises.unlink(full)
+				} catch {
+					// Already deleted.
+				}
+			} else {
+				empty = false
+			}
+		}
+		return empty
+	}
+	await walk(mirrorDir)
 }
 
 /** Async, bounded mirror build for the extension host.
