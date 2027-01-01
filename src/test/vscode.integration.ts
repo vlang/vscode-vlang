@@ -115,17 +115,14 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 			if (timer) clearTimeout(timer)
 		}
 	}
-	// The macOS toolchain step is flaky on hosted runners: the same pinned V
-	// passed the fixture host once (run 43699267360) and fails it on reruns
-	// with identical code, failing `v run .` with exit 1 while `v build .`
-	// and a single-file `v run` both succeed. Retry on macOS so a transient
-	// failure leaves every attempt in the log instead of failing on one flake.
-	// Only the macOS `v run` invocation is known to be flaky (see comment
-	// above); scope retries and the settle delay to macOS so unrelated
-	// intermittent failures still fail CI instead of being masked. `v.run` is
-	// an alias that executes `vls.run` (commands.ts), so both commands run the
-	// same task and both need the retry.
-	const maxAttempts = isMacOS && (command === "v.run" || command === "vls.run") ? 3 : 1
+	// On macOS hosted runners VS Code can report exit code 1 with
+	// "Could not find pty <n> on pty host" while tearing down a reused task
+	// terminal, even though the V compiler itself succeeds (a direct run of
+	// the same command exits 0). Observed on `vls.run`, `v.run` and
+	// `vls.runFile` in CI runs 53070747519 and 53130947600. Retry V tasks on
+	// macOS only, keeping all attempts in the log; other hosts fail on the
+	// first unexpected exit so unrelated regressions are not masked.
+	const maxAttempts = isMacOS ? 3 : 1
 	let last: number | undefined
 	let details: string[] = []
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
