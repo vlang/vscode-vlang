@@ -7,7 +7,7 @@
 	"version": "0.2.1",
 	"license": "GPL-2.0-only",
 	"engines": {
-		"vscode": "^1.145.0"
+		"vscode": "^1.140.0"
 	},
 	"extensionPack": [
 		"ms-vscode.cpptools"
@@ -677,9 +677,6 @@
 			"emmet.includeLanguages": {
 				"html": "html"
 			},
-			"tailwindCSS.includeLanguages": {
-				"html": "html"
-			},
 			"files.associations": {
 				"*.vhtml": "html",
 				"*.vtml": "html",
@@ -1317,7 +1314,6 @@
 		"workspaceContains:**/*.vv",
 		"workspaceContains:**/*.xml",
 		"workspaceContains:**/*.csv",
-		"onLanguage:v",
 		"onLanguage:json",
 		"onLanguage:xml",
 		"onTaskType:v"
@@ -1328,7 +1324,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "26",
-		"@types/vscode": "1.145.0",
+		"@types/vscode": "1.140.0",
 		"@typescript-eslint/eslint-plugin": "^8.74",
 		"@typescript-eslint/parser": "^8.46",
 		"@vscode/test-electron": "^3.1.0",
