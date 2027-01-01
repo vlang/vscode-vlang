@@ -25,7 +25,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.repository }}-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && 'tags' || github.run_id }}
+  group: release-${{ github.repository }}-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref || github.run_id }}
   cancel-in-progress: false
 
 jobs:

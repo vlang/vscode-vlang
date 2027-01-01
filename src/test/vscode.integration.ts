@@ -115,29 +115,14 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 			if (timer) clearTimeout(timer)
 		}
 	}
-	// On macOS hosted runners VS Code can report exit code 1 with
-	// "Could not find pty <n> on pty host" while tearing down a reused task
-	// terminal, even though the V compiler itself succeeds (a direct run of
-	// the same command exits 0). Observed on `vls.run`, `v.run` and
-	// `vls.runFile` in CI runs 53070747519 and 53130947600. Retry V tasks on
-	// macOS only, keeping all attempts in the log; other hosts fail on the
-	// first unexpected exit so unrelated regressions are not masked.
-	const maxAttempts = isMacOS ? 3 : 1
-	let last: number | undefined
-	let details: string[] = []
-	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		const result = await runOnce()
-		last = result.exitCode
-		details = result.taskDetails
-		console.log(`Task ${command} attempt ${attempt} exit=${last}`)
-		if (last === 0 || last === undefined) return last
-		if (attempt < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 2000))
-	}
+	const result = await runOnce()
+	const exitCode = result.exitCode
+	if (exitCode === 0 || exitCode === undefined) return exitCode
 	// VS Code task terminals do not expose their output to the extension API,
 	// so re-run the exact failing command directly to capture the compiler
 	// diagnostics in the CI log. This is best-effort and never changes the
 	// test's outcome.
-	for (const detail of details) {
+	for (const detail of result.taskDetails) {
 		try {
 			const [binary, ...binaryArgs] = detail.split(" ").filter(Boolean)
 			if (!binary) continue
@@ -153,7 +138,7 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 			console.log(`Direct diagnostic for ${command} failed: ${String(error)}`)
 		}
 	}
-	return last
+	return exitCode
 }
 
 async function runCurrentVlsFeatureChecks(workspace: string): Promise<void> {
