@@ -56,6 +56,28 @@ async function assertVlsReady(pid: number, document: vscode.TextDocument): Promi
 	assert.equal(currentVlsSettings(serverEvents())?.pid, pid)
 }
 
+/** Split a quoted `task.detail` command line back into argv tokens. */
+function splitCommandLine(line: string): string[] {
+	const tokens: string[] = []
+	let current = ""
+	let quoted = false
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i]!
+		if (ch === "\\" && (line[i + 1] === '"' || line[i + 1] === "\\")) {
+			current += line[++i]
+		} else if (ch === '"') {
+			quoted = !quoted
+		} else if (!quoted && /\s/.test(ch)) {
+			if (current) tokens.push(current)
+			current = ""
+		} else {
+			current += ch
+		}
+	}
+	if (current) tokens.push(current)
+	return tokens
+}
+
 async function taskExit(command: string, ...args: unknown[]): Promise<number | undefined> {
 	// Previous V tasks must have fully ended before starting a new one.
 	// Otherwise a stale onDidEndTaskProcess from the previous task can be
@@ -120,7 +142,7 @@ async function taskExit(command: string, ...args: unknown[]): Promise<number | u
 	// test's outcome.
 	for (const detail of result.taskDetails) {
 		try {
-			const [binary, ...binaryArgs] = detail.split(" ").filter(Boolean)
+			const [binary, ...binaryArgs] = splitCommandLine(detail)
 			if (!binary) continue
 			const probe = spawnSync(binary, binaryArgs, {
 				cwd: process.env.TEST_WORKSPACE,

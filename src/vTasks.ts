@@ -38,6 +38,11 @@ function terminalText(value: string): string {
 	return value.replace(/\r?\n/g, "\r\n")
 }
 
+/** Quote a command token in `task.detail` so paths with spaces stay parseable. */
+function quoteTaskArg(arg: string): string {
+	return /[\s"]/.test(arg) ? `"${arg.replace(/["\\]/g, "\\$&")}"` : arg
+}
+
 function displayProcessArgument(value: string): string {
 	return /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : JSON.stringify(value)
 }
@@ -222,7 +227,7 @@ function createVTask(
 			: new vscode.ProcessExecution(command, args, { cwd: target.cwd }),
 		["$vls"],
 	)
-	task.detail = `${command} ${args.join(" ")}`
+	task.detail = [command, ...args].map(quoteTaskArg).join(" ")
 	task.presentationOptions = {
 		clear: true,
 		echo: true,

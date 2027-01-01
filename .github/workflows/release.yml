@@ -109,7 +109,10 @@ jobs:
         run: |
           sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
           conclusion=""
-          for _ in $(seq 1 180); do
+          # Extension-host jobs can queue for 45+ minutes on macOS arm64 runners
+          # before they even start, so bound the wait by an hour rather than the
+          # job's own 20-minute timeout.
+          for _ in $(seq 1 360); do
             conclusion="$(gh run list --commit "$sha" --workflow 'CI' --limit 1 --json status,conclusion --jq 'if (.[0].status // "") == "completed" then (.[0].conclusion // "") else "pending" end')"
             if [ "$conclusion" != "pending" ]; then
               break
