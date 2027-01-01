@@ -23,6 +23,7 @@ import {
 } from "../taskSpec"
 import { configuredCommand, expandConfiguredPath, serverCommand } from "../vCommand"
 import { vDocumentSelector } from "../documentSelector"
+import { VSemanticTokensProvider, legend } from "../semanticTokens"
 import {
 	canonicalFilePath,
 	coverageArgsForRun,
@@ -39,9 +40,12 @@ import {
 	visibleCoverageLines,
 } from "../coverageProfile"
 import {
+	detectTerminalShell,
 	isTerminalInterrupt,
 	processLaunchCommand,
 	processTreeKillCommand,
+	shellQuoteArgument,
+	terminalCommand,
 } from "../processExecution"
 
 const repositoryRoot = path.resolve(__dirname, "..", "..")
@@ -321,6 +325,133 @@ describe("VLS VS Code extension", () => {
 		const parsed = parseCoverageJsonReport("not json at all")
 		assert.deepStrictEqual(parsed.files, [])
 		assert.deepStrictEqual(uncoveredFunctionsFor(parsed, "/w/app/parser.v"), [])
+	})
+
+	it("quotes spaced executable paths safely for each terminal shell", () => {
+		assert.strictEqual(shellQuoteArgument("v", "posix"), "v")
+		assert.strictEqual(
+			shellQuoteArgument("C:\\V Compiler\\v.exe", "cmd"),
+			'"C:\\V Compiler\\v.exe"',
+		)
+		assert.strictEqual(shellQuoteArgument('/opt/my "v"', "cmd"), '"/opt/my ""v"""')
+		assert.strictEqual(
+			shellQuoteArgument("C:\\V Compiler\\v.exe", "powershell"),
+			"'C:\\V Compiler\\v.exe'",
+		)
+		assert.strictEqual(shellQuoteArgument("C:\\V 'v'.exe", "powershell"), "'C:\\V ''v''.exe'")
+		assert.strictEqual(
+			shellQuoteArgument("C:\\V Compiler\\v.exe", "posix"),
+			"'C:\\V Compiler\\v.exe'",
+		)
+		assert.strictEqual(shellQuoteArgument('/opt/my "v"', "posix"), "'/opt/my \"v\"'")
+	})
+
+	it("prevents shell expansion in terminal arguments", async () => {
+		// A workspace-controlled v.executablePath reaches term.sendText. Double
+		// quotes still expand $() / backticks in sh and %VAR% / !VAR! in cmd.
+		const posixCases = [
+			"$(touch /tmp/pwned)",
+			"`id`",
+			"$HOME",
+			"/opt/v; rm -rf /",
+			"/opt/v's $(id)",
+			"~/$(id)",
+		]
+		for (const value of posixCases) {
+			const quoted = shellQuoteArgument(value, "posix")
+			assert.strictEqual(quoted, `'${value.replace(/'/g, "'\\''")}'`)
+		}
+		if (process.platform !== "win32") {
+			const { execFileSync } = await import("node:child_process")
+			for (const value of posixCases) {
+				const quoted = shellQuoteArgument(value, "posix")
+				const out = execFileSync("/bin/sh", ["-c", `printf '%s' ${quoted}`], {
+					encoding: "utf8",
+				})
+				assert.strictEqual(out, value, "the shell must receive the value literally")
+			}
+		}
+		assert.strictEqual(shellQuoteArgument("/opt/v's $(id)", "posix"), "'/opt/v'\\''s $(id)'")
+
+		const cmdCases = [
+			"C:\\V %COMSPEC%\\v.exe",
+			"C:\\V !COMSPEC!\\v.exe",
+			"C:\\V & echo pwned",
+			'C:\\V "v"\\v.exe',
+		]
+		for (const value of cmdCases) {
+			const quoted = shellQuoteArgument(value, "cmd")
+			assert.ok(!/%[A-Za-z_][A-Za-z0-9_]*%/.test(quoted.replace(/\^%/g, "")), quoted)
+			assert.ok(!/![A-Za-z_][A-Za-z0-9_]*!/.test(quoted.replace(/\^!/g, "")), quoted)
+		}
+		assert.strictEqual(
+			shellQuoteArgument("C:\\V %COMSPEC%\\v.exe", "cmd"),
+			'"C:\\V "^%"COMSPEC"^%"\\v.exe"',
+		)
+		assert.strictEqual(shellQuoteArgument("C:\\V & echo pwned", "cmd"), '"C:\\V & echo pwned"')
+
+		assert.strictEqual(
+			shellQuoteArgument("$(Write-Output pwned)", "powershell"),
+			"'$(Write-Output pwned)'",
+		)
+		assert.strictEqual(
+			shellQuoteArgument("$env:COMSPEC `id`", "powershell"),
+			"'$env:COMSPEC `id`'",
+		)
+		assert.strictEqual(shellQuoteArgument("/opt/v' $(id)", "powershell"), "'/opt/v'' $(id)'")
+	})
+
+	it("refuses terminal arguments containing command-separating control characters", () => {
+		for (const shell of ["posix", "cmd", "powershell"] as const) {
+			assert.throws(() => shellQuoteArgument("v\ncalc", shell))
+			assert.throws(() => shellQuoteArgument("v\rdir", shell))
+		}
+	})
+
+	it("builds terminal commands with the same shell-aware quoting", () => {
+		assert.strictEqual(
+			terminalCommand("C:\\V Compiler\\v.exe", ["where", "fn with spaces"], "cmd"),
+			'"C:\\V Compiler\\v.exe" where "fn with spaces"',
+		)
+		assert.strictEqual(terminalCommand("$(id)", ["repl"], "posix"), "'$(id)' repl")
+	})
+
+	it("emits semantic tokens in source order", () => {
+		const source = "C.foo $if linux {\n\t$if debug { C.bar }\n}"
+		const doc = {
+			getText: () => source,
+		} as any
+		const built = new VSemanticTokensProvider().provideDocumentSemanticTokens(doc)
+		// Each 5-number tuple is (deltaLine, deltaStart, length, type, modifiers).
+		const positions: [number, number][] = []
+		let line = 0
+		let char = 0
+		for (let i = 0; i < built.data.length; i += 5) {
+			line += built.data[i]!
+			char = built.data[i] === 0 ? char + built.data[i + 1]! : built.data[i + 1]!
+			positions.push([line, char])
+		}
+		assert.deepEqual(positions, [
+			[0, 0], // C.foo
+			[0, 6], // $if
+			[1, 1], // $if
+			[1, 13], // C.bar
+		])
+		assert.ok(legend.tokenTypes.includes("type"))
+	})
+
+	it("detects the shell that will interpret terminal commands", () => {
+		assert.strictEqual(detectTerminalShell("/bin/bash", "linux"), "posix")
+		assert.strictEqual(detectTerminalShell("/usr/bin/zsh", "darwin"), "posix")
+		assert.strictEqual(detectTerminalShell("C:\\Windows\\System32\\cmd.exe", "win32"), "cmd")
+		assert.strictEqual(
+			detectTerminalShell(
+				"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+				"win32",
+			),
+			"powershell",
+		)
+		assert.strictEqual(detectTerminalShell("pwsh", "win32"), "powershell")
 	})
 
 	it("quotes Windows command wrapper arguments through the command interpreter", () => {

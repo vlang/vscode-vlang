@@ -1,0 +1,9 @@
+# NOTICE
+
+This extension is GPL-2.0-only.
+
+Features inspired by VDev (luizcmarin/vdev, GPL-3.0-only) were reimplemented
+independently in TypeScript under GPL-2.0. No GPL-3.0 source code was copied.
+
+Prior art also includes Go/gopls fallback reporting, Zig/ZLS toggle, Rust Analyzer
+architecture, clangd compile_commands, and Gleam LSP, used as design references.

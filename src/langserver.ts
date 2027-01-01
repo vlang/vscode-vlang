@@ -10,6 +10,7 @@ import { vlsOutputChannel } from "./logger"
 import { effectiveToolSetting, managedToolExecutable } from "./managedTools"
 import { processLaunchCommand } from "./processExecution"
 import { requiresServerRestart } from "./serverRestart"
+import { isVlsEngineEnabled, vlsDiagnosticsAllowed } from "./enginePolicy"
 import { migratedSetting } from "./settings"
 import { resolvedCommand } from "./vCommand"
 import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
@@ -18,30 +19,28 @@ import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
-	return migratedSetting(
+	const enabled = migratedSetting(
 		"v.vls",
 		feature,
 		"vls",
 		feature === "diagnostics" ? "diagnostics.enabled" : feature,
 		true,
 	)
+	if (feature !== "diagnostics") return enabled
+	// The same gate is used by the publish middleware and by the settings sent
+	// to the server, so switching to compiler ownership also clears VLS results.
+	const owner = vscode.workspace.getConfiguration("v.diagnostics").get<string>("engine", "auto")
+	return vlsDiagnosticsAllowed(owner, enabled)
 }
 
 /** Whether the V language server is enabled in settings. */
 export function isVlsEnabled(): boolean {
-	return vscode.workspace.getConfiguration("v.vls").get<boolean>("enable", true)
+	const engine = vscode.workspace.getConfiguration("v").get<string>("engine", "auto")
+	const vlsEnabled = vscode.workspace.getConfiguration("v.vls").get<boolean>("enable", true)
+	return isVlsEngineEnabled(engine, vlsEnabled)
 }
 
-/** Resolve the VLS executable the same way a server start does. */
-export function getVls(folder?: vscode.WorkspaceFolder): string {
-	const setting =
-		migratedSetting("v.vls", "command", "vls", "command", "", folder?.uri).trim() || "vls"
-	const resolved = resolvedCommand(effectiveToolSetting("vls", setting), folder?.uri.fsPath)
-	if (!resolved) {
-		throw new Error(`VLS not found: ${setting}. Set v.vls.command or install VLS.`)
-	}
-	return resolved
-}
+export { getVls } from "./vlsExecutable"
 
 function migratedArraySetting(
 	section: string,
@@ -104,6 +103,10 @@ async function sendSettings(client: LanguageClient): Promise<void> {
 
 /** Owns the client and serializes starts, configuration changes and shutdown. */
 export class VlsManager implements vscode.Disposable {
+	private onCrash: ((reason: string) => void) | undefined
+	/** Notified whenever the running/not-running state changes, so consumers
+	 * that own diagnostics can recheck or clear on an engine transition. */
+	private onStateChange: ((running: boolean) => void) | undefined
 	private client: LanguageClient | undefined
 	private clientDisposables: vscode.Disposable[] = []
 	private pending: Promise<void> = Promise.resolve()
@@ -119,7 +122,13 @@ export class VlsManager implements vscode.Disposable {
 	private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9)
 	private readonly subscriptions: vscode.Disposable[]
 
-	constructor(private readonly tasks: VTaskManager) {
+	constructor(
+		private readonly tasks: VTaskManager,
+		onCrash?: (reason: string) => void,
+		onStateChange?: (running: boolean) => void,
+	) {
+		this.onCrash = onCrash
+		this.onStateChange = onStateChange
 		this.status.name = "V Language Server"
 		this.status.command = "v.vls.openOutput"
 		this.subscriptions = [
@@ -201,6 +210,11 @@ export class VlsManager implements vscode.Disposable {
 					const now = Date.now()
 					this.crashTimes = this.crashTimes.filter((time) => now - time < 180_000)
 					if (this.crashTimes.length >= 5) {
+						try {
+							this.onCrash?.("VLS repeatedly crashed")
+						} catch {
+							/* ignore */
+						}
 						throw new Error(
 							"The server repeatedly crashed. Check the output, then run Vlang: Restart VLS.",
 						)
@@ -362,6 +376,7 @@ export class VlsManager implements vscode.Disposable {
 							? "Starting"
 							: "Stopped",
 				)
+				this.onStateChange?.(newState === State.Running)
 			}),
 		)
 		vlsOutputChannel.info(`Starting ${command}`)
@@ -438,7 +453,16 @@ export class VlsManager implements vscode.Disposable {
 	}
 
 	private scheduleRecovery(failedClient: LanguageClient, reason: string): void {
+		// An expected shutdown, a client already replaced by a restart, or an
+		// error followed by close must not count as a crash. Apply the recovery
+		// guards before notifying the health monitor: two calls activate the
+		// compiler override, so one disconnect must not turn into a fallback.
 		if (this.disposed || this.client !== failedClient || this.recoveryTimer) return
+		try {
+			this.onCrash?.(`VLS disconnected: ${reason}`)
+		} catch {
+			/* ignore */
+		}
 		vlsOutputChannel.warn(`VLS disconnected: ${reason}. Scheduling recovery.`)
 		// Let languageclient finish clearing the failed transport before disposing it.
 		this.recoveryTimer = setTimeout(() => {
@@ -455,6 +479,7 @@ export class VlsManager implements vscode.Disposable {
 	private async stopClient(): Promise<void> {
 		const previous = this.client
 		this.client = undefined
+		if (previous) this.onStateChange?.(false)
 		for (const disposable of this.clientDisposables.splice(0)) disposable.dispose()
 		try {
 			await previous?.dispose()

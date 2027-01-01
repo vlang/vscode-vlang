@@ -101,6 +101,15 @@ export function parseInstalledList(output: string): string[] {
 	return names
 }
 
+/** True when `name` is a plain VPM module name (`module` or `author.module`).
+ *
+ * It then holds only letters, digits, `_`, `.` and `-`, so it carries no shell
+ * metacharacters and is safe to place on a terminal command line.
+ */
+export function isPlainModuleName(name: string): boolean {
+	return plainModuleName.test(name)
+}
+
 /** Best-effort `Key: value` fields of a real `v show` output.
  *
  * `name` is the `Name` field, or `""` when absent. Separator lines,

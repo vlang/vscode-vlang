@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  pull_request:
   workflow_dispatch:
 
 # Cancel outdated PR runs; keep each master commit and manual run independent.
@@ -29,7 +30,7 @@ jobs:
         # glob is not expanded there, so `actionlint .github/workflows/*.yml` would
         # ask it to read a filename containing an asterisk. A new workflow file has
         # to be added here.
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/docs_ci.yml .github/workflows/release.yml
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/docs_ci.yml .github/workflows/dap-verify.yml .github/workflows/release.yml
       - name: Install dependencies
         run: npm ci
       - name: Run tests
@@ -52,6 +53,26 @@ jobs:
         run: npm ci
       - name: Check formatting and Markdown
         run: npm run fmt:check && npm run lint:md
+
+  # A workflow file added in a fork PR cannot start on pull_request until it
+  # lands on the default branch, so the PR check lives here as well.
+  dap-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb
+      - name: Assert gdb is DAP-capable
+        run: gdb --batch -ex 'python print("ok")'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run DAP verification
+        run: node scripts/verify-dap.mjs
 
   grammar-tests:
     runs-on: ubuntu-latest
@@ -91,7 +112,9 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         server: [fixture, real]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A cold macOS runner builds V (and, for the real server, VLS) from
+    # source; that alone can take longer than 20 minutes.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

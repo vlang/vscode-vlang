@@ -47,6 +47,22 @@ export function testPathFilter(pattern: string): string {
 	return pattern.trim()
 }
 
+/** Extract the panic message a `v test` run printed, if any. */
+export function parsePanicMessage(output: string): string | undefined {
+	const m = /V panic: ([^\n]*)/.exec(output)
+	return m ? `V panic: ${m[1]}`.trim() : undefined
+}
+
+/** Parse the left/right values of a failed assertion from a failure block. */
+export function parseFailedAssert(message: string): { left: string; right: string } | undefined {
+	const leftMatch = /Left value[^`]*:\s*`([^`]*)`/.exec(message)
+	const rightMatch = /Right value[^`]*:\s*`([^`]*)`/.exec(message)
+	if (leftMatch && rightMatch) {
+		return { left: leftMatch[1]!, right: rightMatch[1]! }
+	}
+	return undefined
+}
+
 /** The glob `VTEST_ONLY_FN` takes, as a function name pattern.
  *
  * `VTEST_ONLY_FN='test_login*' v test dir/` runs tests whose name matches. The
