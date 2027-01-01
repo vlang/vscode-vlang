@@ -162,7 +162,9 @@ jobs:
           pkg="$(node -p "require('./package.json').version")"
           marketplace_marker="vscode-vlang-marketplace-${pkg}-${GITHUB_SHA}.txt"
           openvsx_marker="vscode-vlang-openvsx-${pkg}-${GITHUB_SHA}.txt"
-          assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join("\n")' 2>/dev/null || echo "")"
+          # Version aliases have separate GitHub Releases. Search all release assets
+          # so a retry for an alias sees the marker recorded by its sibling tag.
+          assets="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].assets[].name')"
           marketplace_marker_found=false
           openvsx_marker_found=false
           if printf '%s\n' "$assets" | grep -Fxq "$marketplace_marker"; then
