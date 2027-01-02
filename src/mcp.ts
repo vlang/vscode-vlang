@@ -11,6 +11,7 @@ import {
 	mcpServerArgs,
 	parseToolCatalog,
 } from "./mcpProbe"
+import { onDidChangeManagedTool } from "./managedTools"
 import { processLaunchCommand } from "./processExecution"
 import { vCommandFor } from "./vExecutable"
 
@@ -152,6 +153,12 @@ export function registerMcpServers(context: ExtensionContext): void {
 			changed.fire()
 		}),
 		workspace.onDidChangeWorkspaceFolders(() => changed.fire()),
+		// An update deletes the managed build the definitions name.
+		onDidChangeManagedTool((tool) => {
+			if (tool !== "v") return
+			forgetCatalog()
+			changed.fire()
+		}),
 	)
 
 	context.subscriptions.push(

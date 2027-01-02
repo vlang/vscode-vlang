@@ -1,3 +1,5 @@
+import * as path from "path"
+
 type Scope = "global" | "workspace" | "workspaceFolder"
 type Entry = { value: unknown; scope: Scope }
 type FoldingProvider = {
@@ -30,6 +32,11 @@ type StatusBarItem = {
 	hide(): void
 	dispose(): void
 }
+type QuickPickItem = { label: string; description?: string; value?: string }
+type McpProvider = {
+	onDidChangeMcpServerDefinitions(listener: () => void): { dispose(): void }
+	provideMcpServerDefinitions(): Promise<{ command: string }[]>
+}
 
 // The shape a test hands to a register* function: the subscriptions array it
 // pushes disposables into is all any of them read from a real context here.
@@ -47,6 +54,10 @@ export const state = {
 	promptResponse: "Later" as string | undefined,
 	prompts: 0,
 	updates: [] as string[],
+	windowStateListeners: new Set<(windowState: { focused: boolean }) => void>(),
+	mcpProviders: new Map<string, McpProvider>(),
+	/** What the next quick pick returns, given the items it offers. */
+	pick: undefined as ((items: QuickPickItem[]) => QuickPickItem | undefined) | undefined,
 }
 
 export function resetVscode(): void {
@@ -62,6 +73,9 @@ export function resetVscode(): void {
 	state.promptResponse = "Later"
 	state.prompts = 0
 	state.updates.length = 0
+	state.windowStateListeners.clear()
+	state.mcpProviders.clear()
+	state.pick = undefined
 	workspace.isTrusted = true
 	window.activeTextEditor = undefined
 	workspace.workspaceFolders = undefined
@@ -101,8 +115,13 @@ export const commands = {
 export const workspace = {
 	isTrusted: true,
 	workspaceFolders: undefined as { uri: ReturnType<typeof Uri.file> }[] | undefined,
-	getWorkspaceFolder(_uri: unknown) {
-		return undefined
+	getWorkspaceFolder(uri: { fsPath: string }) {
+		return workspace.workspaceFolders?.find((folder) =>
+			uri.fsPath.startsWith(folder.uri.fsPath + path.sep),
+		)
+	},
+	onDidChangeWorkspaceFolders(_callback: () => void) {
+		return { dispose() {} }
 	},
 	onDidGrantWorkspaceTrust(_callback: () => void) {
 		return { dispose() {} }
@@ -191,6 +210,36 @@ export const Range = class {
 	) {}
 }
 
+export const EventEmitter = class<T> {
+	private readonly listeners = new Set<(value: T) => void>()
+	readonly event = (listener: (value: T) => void) => {
+		this.listeners.add(listener)
+		return { dispose: () => this.listeners.delete(listener) }
+	}
+	fire(value: T) {
+		for (const listener of this.listeners) listener(value)
+	}
+	dispose() {
+		this.listeners.clear()
+	}
+}
+
+export const McpStdioServerDefinition = class {
+	cwd: unknown
+	constructor(
+		readonly label: string,
+		readonly command: string,
+		readonly args: string[],
+	) {}
+}
+
+export const lm = {
+	registerMcpServerDefinitionProvider(id: string, provider: McpProvider) {
+		state.mcpProviders.set(id, provider)
+		return { dispose: () => state.mcpProviders.delete(id) }
+	},
+}
+
 export const StatusBarAlignment = { Left: 1, Right: 2 }
 
 export const window = {
@@ -204,6 +253,13 @@ export const window = {
 				selection: { active: { line: number } }
 		  }
 		| undefined,
+	onDidChangeWindowState(listener: (windowState: { focused: boolean }) => void) {
+		state.windowStateListeners.add(listener)
+		return { dispose: () => state.windowStateListeners.delete(listener) }
+	},
+	async showQuickPick(items: QuickPickItem[], _options?: unknown) {
+		return state.pick?.(items)
+	},
 	createStatusBarItem(_alignment?: number, _priority?: number) {
 		const item: StatusBarItem = {
 			text: "",

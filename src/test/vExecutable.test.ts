@@ -4,9 +4,12 @@ import * as os from "os"
 import * as path from "path"
 import { describe, it } from "node:test"
 import { Uri, WorkspaceFolder } from "vscode"
+import type { ExtensionContext } from "vscode"
+import { createExtensionAPI } from "../extensionAPI"
 import { initializeManagedTools } from "../managedTools"
-import { resolvedVCommandFor, vCommandFor, vSettingFor } from "../vExecutable"
-import { resetVscode, setSetting } from "./fixtures/vscode"
+import { registerStatusBar } from "../statusBar"
+import { resolvedVCommandFor, vCommandFor, vCommandForProgram, vSettingFor } from "../vExecutable"
+import { resetVscode, setSetting, state, workspace } from "./fixtures/vscode"
 
 /** Every consumer of the V compiler should read it through this one seam, so
  * these pin the precedence it applies: explicit setting, then the managed
@@ -24,6 +27,19 @@ describe("V executable resolution", () => {
 			setSetting("v.executablePath", "v")
 			initializeManagedTools({ get: () => executable })
 			assert.strictEqual(vSettingFor(), executable)
+			// The consumers, not only the seam: each of them read the setting alone.
+			const folder = { uri: Uri.file(dir), name: "app", index: 0 } as WorkspaceFolder
+			workspace.workspaceFolders = [folder]
+			const program = path.join(dir, "main.v")
+			assert.strictEqual(vCommandFor(folder), executable)
+			assert.strictEqual(vCommandForProgram(program), executable)
+			assert.strictEqual(createExtensionAPI().resolveV(Uri.file(program)), executable)
+			registerStatusBar({ subscriptions: [] } as unknown as ExtensionContext)
+			assert.strictEqual(
+				state.statusBarItems[0]?.text,
+				`$(check) V: ${path.basename(executable)} (managed)`,
+			)
+			assert.ok(state.statusBarItems[0]?.tooltip?.includes(executable))
 		} finally {
 			initializeManagedTools(undefined)
 			await fs.rm(dir, { recursive: true, force: true })
@@ -74,5 +90,9 @@ describe("V executable resolution", () => {
 		initializeManagedTools(undefined)
 		setSetting("v.executablePath", path.join(os.tmpdir(), "vls-missing-v", "v"))
 		assert.strictEqual(resolvedVCommandFor(), undefined)
+		// The API documents the same answer, so a caller can report it.
+		workspace.workspaceFolders = [{ uri: Uri.file(os.tmpdir()) }]
+		const program = Uri.file(path.join(os.tmpdir(), "main.v"))
+		assert.strictEqual(createExtensionAPI().resolveV(program), undefined)
 	})
 })
