@@ -37,25 +37,6 @@ export function parseTestFile(content: string): VTest[] {
 	return tests
 }
 
-/** The glob `VTEST_ONLY` takes, as a path fragment.
- *
- * `VTEST_ONLY='http' v test dir/` runs every test under a path containing `http`.
- * The Test Explorer already models this as `TestRunRequest.include`, so the two
- * map directly.
- */
-export function testPathFilter(pattern: string): string {
-	return pattern.trim()
-}
-
-/** The glob `VTEST_ONLY_FN` takes, as a function name pattern.
- *
- * `VTEST_ONLY_FN='test_login*' v test dir/` runs tests whose name matches. The
- * Test Explorer passes the selected item's id, which is the function name here.
- */
-export function testNameFilter(pattern: string): string {
-	return pattern.trim()
-}
-
 export interface TestOutcome {
 	name: string
 	passed: boolean

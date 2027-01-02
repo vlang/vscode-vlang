@@ -32,7 +32,7 @@ function fileItemId(filePath: string): string {
  * framework, so the file layout is the whole contract and the discovery is a
  * search for `_test.v` files plus a read of each one.
  *
- * Running a test executes `v test` on its file with `VTEST_ONLY_FN` set to the
+ * Running a test executes `v test` on its file with `-run-only` set to the
  * selected function, which is the filter the Test Explorer's selection already
  * models.
  */

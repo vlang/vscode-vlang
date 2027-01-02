@@ -109,7 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   older than its own.
 - Test Explorer integration. The extension now registers a `TestController`, so
   `_test.v` files appear in the Test Explorer panel with one item per `test_`
-  function. Running a test executes `v test` on its file with `VTEST_ONLY_FN` set
+  function. Running a test executes `v test` on its file with `-run-only` set
   to the selected function, and the output is parsed to mark each test passed,
   failed or errored. Discovery is best-effort: a workspace with no `_test.v`
   files shows an empty tree rather than failing activation.
@@ -173,6 +173,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepts a version line that names its server, and a rejection names the
   command it ran and the shapes it expected. V: Install or Update VLS is still
   offered, but only for a server that identified itself as an out-of-date VLS.
+- The references, implementations, inheritors, superinterfaces and fields lenses
+  did nothing when clicked. VLS only returns the locations, so the extension now
+  shows them: a single result opens directly and several open in a peek view.
 - The `Run Test` lens emitted a command nothing handled, so clicking it did
   nothing, and the branch that listed it in the language server middleware was
   unreachable: a CodeLens command runs on the client and never reaches the

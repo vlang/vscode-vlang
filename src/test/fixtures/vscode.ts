@@ -194,6 +194,13 @@ export const languages = {
 	},
 }
 
+export const Position = class {
+	constructor(
+		readonly line: number,
+		readonly character: number,
+	) {}
+}
+
 export const CodeLens = class {
 	constructor(
 		readonly range: unknown,

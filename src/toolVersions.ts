@@ -3,7 +3,7 @@ import * as fs from "fs"
 import * as path from "path"
 import { promisify } from "util"
 import { processLaunchCommand, processTreeKillCommand } from "./processExecution"
-import type { ToolName } from "./toolInstallation"
+import type { ToolName } from "./toolIdentity"
 
 export type UpdateStatus = "current" | "outdated" | "unknown"
 

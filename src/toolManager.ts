@@ -16,8 +16,8 @@ import {
 	removeInterruptedInstallations,
 	removeManagedInstallation,
 	readManagedToolInstallation,
-	ToolName,
 } from "./toolInstallation"
+import type { ToolName } from "./toolIdentity"
 import { InstalledTool, ToolOffer, ToolProvisioner } from "./toolProvisioning"
 import {
 	getLatestRelease,
