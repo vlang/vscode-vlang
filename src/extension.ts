@@ -10,6 +10,7 @@ import { isVlsEnabled, VlsManager } from "langserver"
 import { registerStatusBar } from "./statusBar"
 import { registerSelectExecutable } from "./selectExecutable"
 import { log, outputChannel, vlsOutputChannel } from "logger"
+import { initializeManagedTools } from "./managedTools"
 import { registerMcpServers } from "mcp"
 import { PathIntellisenseProvider } from "./pathIntellisense"
 import { detectTemplateScriptKind, isVebTemplateFile, parseVebDirective } from "./vebTemplate"
@@ -84,6 +85,9 @@ async function startVls(taskManager: VTaskManager): Promise<boolean> {
 export async function activate(context: ExtensionContext): Promise<void> {
 	// Register output channels so users can open them even without VLS.
 	context.subscriptions.push(outputChannel, vlsOutputChannel)
+	// First, so that everything below prefers a managed executable over PATH. The
+	// status bar resolves the compiler as soon as it is registered.
+	initializeManagedTools(context.globalState)
 	registerCommandPicker(context)
 	const taskManager = registerVTasks(context)
 
@@ -105,9 +109,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 	// lazily because the manager is constructed further down.
 	registerDocumentFormatting(context, () => vlsManager?.isRunning() ?? false)
 
-	// Own the managed V and VLS builds and their update checks. Its constructor
-	// calls initializeManagedTools, so a managed executable is preferred over PATH
-	// by the VLS start, tasks, and run commands below.
+	// Own the managed V and VLS builds and their update checks.
 	const toolManager = new ToolManager(context, async (update) => update())
 	context.subscriptions.push(toolManager)
 	// The update check phones home, so it waits for a V window like the rest

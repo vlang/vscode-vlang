@@ -1,5 +1,8 @@
 import type { ExtensionContext } from "vscode"
 import * as assert from "assert"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import { describe, it } from "node:test"
 import { registerStatusBar, statusBarText } from "../statusBar"
 import { resetVscode, state } from "./fixtures/vscode"
@@ -18,6 +21,17 @@ describe("status bar text", () => {
 				command: "v.tools.checkForUpdates",
 			},
 		)
+	})
+
+	it("keeps the full path of a shortened name in the tooltip", () => {
+		const { text, tooltip } = statusBarText({
+			status: "found",
+			tool: "v",
+			name: "v (managed)",
+			path: "/storage/tools/v-abc/v",
+		})
+		assert.strictEqual(text, "$(check) V: v (managed)")
+		assert.strictEqual(tooltip, "/storage/tools/v-abc/v\nClick for V options.")
 	})
 
 	it("says so when V is missing, and offers the fixing action", () => {
@@ -46,12 +60,35 @@ describe("register status bar", () => {
 		const subscriptions: { dispose(): void }[] = []
 		registerStatusBar({ subscriptions } as unknown as ExtensionContext)
 		assert.strictEqual(state.statusBarItems.length, 1)
-		// The item plus its configuration-change refresh: the bar must follow
-		// `v.executablePath` without a reload.
-		assert.strictEqual(subscriptions.length, 2)
+		// The item plus what refreshes it: the bar must follow `v.executablePath`,
+		// the managed installation and a refocused window without a reload.
+		assert.strictEqual(subscriptions.length, 4)
 		assert.ok((state.statusBarItems[0]?.text ?? "").length > 0)
 		// The server owns its own item, which reports starting, stopped and
 		// not-installed; a second one for VLS would state the path twice.
 		assert.strictEqual(state.statusBarItems[0]?.name, "V compiler")
+		for (const subscription of subscriptions) subscription.dispose()
+		assert.strictEqual(state.windowStateListeners.size, 0)
+	})
+
+	it("finds a V installed from a terminal when the window regains focus", () => {
+		resetVscode()
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vls-status-bar-"))
+		const originalPath = process.env.PATH
+		const subscriptions: { dispose(): void }[] = []
+		try {
+			process.env.PATH = directory
+			registerStatusBar({ subscriptions } as unknown as ExtensionContext)
+			assert.strictEqual(state.statusBarItems[0]?.text, "$(warning) V: not found")
+			const executable = path.join(directory, process.platform === "win32" ? "v.exe" : "v")
+			fs.writeFileSync(executable, "")
+			fs.chmodSync(executable, 0o755)
+			for (const listener of state.windowStateListeners) listener({ focused: true })
+			assert.strictEqual(state.statusBarItems[0]?.text, `$(check) V: ${executable}`)
+		} finally {
+			process.env.PATH = originalPath
+			for (const subscription of subscriptions) subscription.dispose()
+			fs.rmSync(directory, { recursive: true, force: true })
+		}
 	})
 })

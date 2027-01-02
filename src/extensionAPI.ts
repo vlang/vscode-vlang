@@ -1,5 +1,5 @@
 import { Uri, workspace } from "vscode"
-import { vCommandFor } from "./vExecutable"
+import { resolvedVCommandFor } from "./vExecutable"
 
 /** The API this extension exposes to other extensions.
  *
@@ -37,7 +37,7 @@ export function createExtensionAPI(): VExtensionAPI {
 			if (!folder) {
 				return undefined
 			}
-			return vCommandFor(folder)
+			return resolvedVCommandFor(folder)
 		},
 	}
 }

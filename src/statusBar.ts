@@ -1,6 +1,8 @@
+import * as path from "path"
 import * as vscode from "vscode"
-import { effectiveToolSetting } from "./managedTools"
+import { effectiveToolSetting, managedToolExecutable, onDidChangeManagedTool } from "./managedTools"
 import { migratedSetting } from "./settings"
+import { resolvedVCommandFor } from "./vExecutable"
 
 /** What the status bar item reports.
  *
@@ -14,6 +16,8 @@ export interface StatusBarState {
 	status: ToolStatus
 	tool: "v" | "vls"
 	name: string
+	/** The full path, for the tooltip. */
+	path?: string
 }
 
 export interface StatusBarText {
@@ -39,7 +43,7 @@ export function statusBarText(state: StatusBarState): StatusBarText {
 	}
 	return {
 		text: `$(check) ${label}: ${state.name}`,
-		tooltip: `Click for ${label} options.`,
+		tooltip: `${state.path ? `${state.path}\n` : ""}Click for ${label} options.`,
 		command: state.tool === "v" ? "v.tools.checkForUpdates" : "v.vls.update",
 	}
 }
@@ -77,6 +81,11 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
 				refresh()
 			}
 		}),
+		onDidChangeManagedTool(refresh),
+		// A V installed from a terminal or by another window reports nothing here.
+		vscode.window.onDidChangeWindowState((windowState) => {
+			if (windowState.focused) refresh()
+		}),
 	)
 }
 
@@ -86,11 +95,21 @@ export function registerStatusBar(context: vscode.ExtensionContext): void {
  * shows the same answer the tasks would act on, and the above stays testable.
  */
 function resolveToolState(tool: "v" | "vls", folder?: vscode.WorkspaceFolder): StatusBarState {
-	const configured =
-		tool === "v"
-			? migratedSetting("v", "executablePath", "vls", "vCommand", "v", folder?.uri)
-			: migratedSetting("v.vls", "command", "vls", "command", "", folder?.uri)
-	const resolved = effectiveToolSetting(tool, configured)
+	if (tool === "v") {
+		// The same resolution every task and run uses, so the bar reports the
+		// executable the user actually gets, not the raw setting.
+		const executable = resolvedVCommandFor(folder)
+		if (!executable) return { status: "missing", tool, name: "" }
+		// A managed path is too long for the bar: it names a build directory deep
+		// inside the extension's storage.
+		const name =
+			executable === managedToolExecutable("v")
+				? `${path.basename(executable)} (managed)`
+				: executable
+		return { status: "found", tool, name, path: executable }
+	}
+	const configured = migratedSetting("v.vls", "command", "vls", "command", "", folder?.uri)
+	const resolved = effectiveToolSetting("vls", configured)
 	return resolved.trim() === ""
 		? { status: "missing", tool, name: "" }
 		: { status: "found", tool, name: resolved }

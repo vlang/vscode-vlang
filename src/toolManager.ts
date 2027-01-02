@@ -3,6 +3,7 @@ import { createHash } from "crypto"
 import * as path from "path"
 import { outputChannel } from "./logger"
 import {
+	announceManagedTools,
 	automaticCommand,
 	effectiveToolSetting,
 	initializeManagedTools,
@@ -143,6 +144,10 @@ export class ToolManager implements vscode.Disposable {
 			vscode.commands.registerCommand("v.vls.update", () => this.check(true, "vls")),
 			vscode.workspace.onDidGrantWorkspaceTrust(() => {
 				void this.check()
+			}),
+			// Another window may have installed or replaced a managed build.
+			vscode.window.onDidChangeWindowState((windowState) => {
+				if (windowState.focused) announceManagedTools()
 			}),
 		]
 		void this.cleanUp()
@@ -501,6 +506,8 @@ export class ToolManager implements vscode.Disposable {
 			}
 		})
 		if (this.abort.signal.aborted) return
+		// Before the cleanup, so nothing keeps the path it deletes.
+		announceManagedTools()
 		outputChannel.info(`Using ${tool.toUpperCase()} at ${executable}`)
 		void vscode.window.showInformationMessage(`${tool.toUpperCase()} installed and configured.`)
 		void this.cleanUp()

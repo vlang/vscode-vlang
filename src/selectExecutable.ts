@@ -1,7 +1,8 @@
 import * as path from "path"
 import * as vscode from "vscode"
-import { managedToolExecutable } from "./managedTools"
+import { automaticCommand, managedToolExecutable } from "./managedTools"
 import { isExecutable, findInPath, resetPathLookupCache } from "./vCommand"
+import { vSettingFor } from "./vExecutable"
 
 /** What the picker can offer, as the inputs a decision needs.
  *
@@ -47,7 +48,13 @@ export function executableCandidates(inputs: ExecutablePickerInputs): Executable
 	// The default is the command name, not a path, and offering it next to the
 	// files it resolves to is noise: it does not name a compiler.
 	if (configuredValue && path.isAbsolute(configuredValue)) {
-		add("Current setting", configuredValue, "What the extension is using now")
+		add(
+			"Current setting",
+			configuredValue,
+			configuredValue === inputs.managed
+				? "What the extension is using now, managed by this extension"
+				: "What the extension is using now",
+		)
 	}
 	add(path.basename(inputs.onPath ?? ""), inputs.onPath ?? "", "Found on PATH")
 	add(path.basename(inputs.managed ?? ""), inputs.managed ?? "", "Managed by this extension")
@@ -64,12 +71,20 @@ export function executableCandidates(inputs: ExecutablePickerInputs): Executable
 /** The V compiler in use, and the two alternatives to offer for it. */
 function readPickerInputs(folder?: vscode.WorkspaceFolder): ExecutablePickerInputs {
 	return {
-		configured: vscode.workspace
-			.getConfiguration("v", folder)
-			.get<string>("executablePath", "v"),
+		configured: vSettingFor(folder),
 		onPath: findInPath("v"),
 		managed: managedToolExecutable("v"),
 	}
+}
+
+/** The value to store for a chosen executable.
+ *
+ * An automatic setting already prefers the managed build, and keeps doing so
+ * after an update replaces it. Its path would be deleted by that update, and
+ * names nothing on another machine that shares the workspace settings.
+ */
+export function settingForExecutable(chosen: string, managed: string | undefined): string {
+	return chosen === managed ? automaticCommand("v") : chosen
 }
 
 /** Register `v.selectExecutable`.
@@ -118,7 +133,11 @@ export function registerSelectExecutable(context: vscode.ExtensionContext): void
 			resetPathLookupCache()
 			await vscode.workspace
 				.getConfiguration("v", folder)
-				.update("executablePath", chosen, vscode.ConfigurationTarget.Workspace)
+				.update(
+					"executablePath",
+					settingForExecutable(chosen, managedToolExecutable("v")),
+					vscode.ConfigurationTarget.Workspace,
+				)
 		}),
 	)
 }

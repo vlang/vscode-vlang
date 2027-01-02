@@ -140,6 +140,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every feature uses the V compiler this extension manages. Tasks and commands
+  preferred it over PATH for an automatic `v.executablePath`, while the MCP
+  server, skill commands, Test Explorer, debugger, environment report and the
+  `resolveV` API read the setting alone and ran the V on PATH or none. They all
+  resolve it in one place now. The status bar names the compiler that runs,
+  with a managed build's full path in the tooltip, and follows an installation
+  or update without a reload, as does the definition of the V MCP server.
+  **Vlang: Select V executable** marks a managed build that is in use, and
+  stores `v` for it instead of a path that the next update deletes. `resolveV`
+  returns `undefined` for a compiler that does not resolve, as documented.
 - Turning diagnostics or inlay hints off no longer restarts the language
   server. The manager restarted it for the feature toggles while `activate`
   pushes the same two values to the running server as a
