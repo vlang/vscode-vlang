@@ -1,5 +1,5 @@
 import type { Memento } from "vscode"
-import type { ToolName } from "./toolInstallation"
+import type { ToolName } from "./toolIdentity"
 import { isExecutable } from "./vCommand"
 
 // Managed executables live in this machine's extension storage. Their paths stay
