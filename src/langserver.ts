@@ -16,6 +16,7 @@ import { runCodeLensCommand, VTaskManager, vCommandForServer } from "./vTasks"
 import type { ToolName } from "./toolInstallation"
 import { requireSupportedVls, UnsupportedVlsError } from "./vlsSupport"
 import { vDocumentSelector } from "./documentSelector"
+import { executeVlsCommand } from "./navigationLens"
 
 function featureEnabled(feature: "inlayHints.enabled" | "diagnostics"): boolean {
 	return migratedSetting(
@@ -326,7 +327,7 @@ export class VlsManager implements vscode.Disposable {
 						await runCodeLensCommand(name, commandArgs, this.tasks)
 						return undefined
 					}
-					return (await next(name, commandArgs)) as unknown
+					return executeVlsCommand(nextClient, name, commandArgs as unknown[], next)
 				},
 			},
 		}

@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepts a version line that names its server, and a rejection names the
   command it ran and the shapes it expected. V: Install or Update VLS is still
   offered, but only for a server that identified itself as an out-of-date VLS.
+- The references, implementations, inheritors, superinterfaces and fields lenses
+  did nothing when clicked. VLS only returns the locations, so the extension now
+  shows them: a single result opens directly and several open in a peek view.
 - The `Run Test` lens emitted a command nothing handled, so clicking it did
   nothing, and the branch that listed it in the language server middleware was
   unreachable: a CodeLens command runs on the client and never reaches the
