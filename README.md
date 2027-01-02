@@ -108,7 +108,7 @@ Problems panel at the right line rather than only in the task output.
   of the `struct Name` declared in the same file.
 - Every `_test.v` file also appears in the Test Explorer, with one item per
   `test_` function. Running a test from there executes `v test` on its file with
-  `VTEST_ONLY_FN` set to the selected function. A gutter lens over each
+  `-run-only` set to the selected function. A gutter lens over each
   `fn test_` runs it through the same task path.
 
 ### Editor helpers: Error Lens, paths, import cost
@@ -144,8 +144,6 @@ template strings too.
 Settings:
 
 - `v.templates.jsxAutoDetect`: auto-detect JSX/TSX in template script blocks
-- `v.templates.enableEmmet`: recommend Emmet for HTML templates
-- `v.templates.enableTailwind`: recommend Tailwind CSS IntelliSense
 
 For Tailwind, include `./templates/**/*.{html,vhtml,vtml}` in your `content`
 glob. React works inside `<script type="text/babel">` blocks (JSX

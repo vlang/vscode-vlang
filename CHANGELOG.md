@@ -109,7 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   older than its own.
 - Test Explorer integration. The extension now registers a `TestController`, so
   `_test.v` files appear in the Test Explorer panel with one item per `test_`
-  function. Running a test executes `v test` on its file with `VTEST_ONLY_FN` set
+  function. Running a test executes `v test` on its file with `-run-only` set
   to the selected function, and the output is parsed to mark each test passed,
   failed or errored. Discovery is best-effort: a workspace with no `_test.v`
   files shows an empty tree rather than failing activation.
